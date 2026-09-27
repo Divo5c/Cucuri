@@ -138,6 +138,7 @@ document.addEventListener("DOMContentLoaded", () => {
     $("jugendwortBtn")?.classList.remove("hidden");
     $("logoutBtn")?.classList.remove("hidden"); $("profileBtn")?.classList.remove("hidden"); $("coinPill")?.classList.remove("hidden");
     if (username === "Divo") $("adminToggle")?.classList.remove("hidden");
+    updateWorldSwitch();
     // Mikrofon-Zugriff automatisch anfragen (Stream wird nur lokal gehalten,
     // übertragen wird erst nach "Voice beitreten").
     ensureMic();
@@ -148,6 +149,7 @@ document.addEventListener("DOMContentLoaded", () => {
     leaveVoice();
     setView("chat");
     sessionUsername = null;
+    updateWorldSwitch();
     activeJob = null;
     renderJobPanel();
     try { localStorage.removeItem("cucuri_session"); } catch {}
@@ -358,8 +360,13 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   const VIEW_IDS = { chat: "Chat", world: "World" };
+  // Mobiler Welt-Zugang: Umschalter nur zeigen, wenn Welt erlaubt (sonst bleibt er per CSS versteckt)
+  function updateWorldSwitch() {
+    document.querySelector(".view-switch")?.classList.toggle("world-allowed", isWorldAllowed());
+  }
   function setView(view) {
     if (!VIEW_IDS[view]) view = "chat";
+    updateWorldSwitch();
     // Public: Welt gesperrt → Coming Soon
     if (view === "world" && !isWorldAllowed()) {
       $("worldView")?.classList.add("hidden");
@@ -503,7 +510,12 @@ document.addEventListener("DOMContentLoaded", () => {
       { id: "v1", x: 1200, y: 700, room: "village_center", zone: "village", floor: 0 },
       { id: "p1", x: 600, y: 850, room: "park", zone: "village", floor: 0 },
     ],
-    spawn: { x: 1200, y: 1820, zone: "villa", floor: 0, room: "entrance" },
+    spawn: { x: 926, y: 1830, zone: "villa", floor: 0, room: "entrance" },
+    // Begehbare Zonen-Rechtecke (Movement bleibt innerhalb der echten Welt)
+    bounds: {
+      villa: { x: 800, y: 1200, w: 812, h: 692 },
+      village: { x: 380, y: 180, w: 1652, h: 932 },
+    },
   };
   const ROOM_NAMES = { lounge: "Flur", kitchen: "Küche", living: "Wohnzimmer", living_room: "Wohnzimmer", gaming: "Gaming-Zimmer", chill: "Chill-Ecke", toilet: "Toilette", bedroom: "Schlafzimmer", bedroom2: "Gästezimmer", bathroom: "Badezimmer", office: "Arbeitszimmer", dining: "Esszimmer", storage: "Abstellraum", hallway: "Flur", hallway_up: "Flur OG", balcony: "Balkon", village_center: "Marktplatz", village_road: "Dorfstraße", cafe: "Café", shop: "Shop", post: "Post", park: "Park", rathaus: "Rathaus" };
   const PLAYER_R = 14;
@@ -1098,6 +1110,13 @@ document.addEventListener("DOMContentLoaded", () => {
     if (my !== 0 && !worldHitsSolid(worldPlayer.x, worldPlayer.y + my, PLAYER_R)) worldPlayer.y += my;
     worldPlayer.x = Math.max(PLAYER_R, Math.min(WORLD.w - PLAYER_R, worldPlayer.x));
     worldPlayer.y = Math.max(PLAYER_R, Math.min(WORLD.h - PLAYER_R, worldPlayer.y));
+    // Zone-Bounds: Spieler bleibt innerhalb der echten Welt (kein Void-Wandern).
+    // Teleports setzen die Position direkt und sind nicht betroffen.
+    const zb = WORLD.bounds && WORLD.bounds[worldPlayer.zone];
+    if (zb) {
+      worldPlayer.x = Math.max(zb.x + PLAYER_R, Math.min(zb.x + zb.w - PLAYER_R, worldPlayer.x));
+      worldPlayer.y = Math.max(zb.y + PLAYER_R, Math.min(zb.y + zb.h - PLAYER_R, worldPlayer.y));
+    }
   }
   /* WORLD-VECTOR-START (rein, testbar: Tastatur + Touch -> ein Vektor) */
   function worldMoveVector(kb, touch) {
@@ -1269,12 +1288,15 @@ document.addEventListener("DOMContentLoaded", () => {
       ctx.fillStyle = r.floorColor || r.floor;
       ctx.fillRect(r.x, r.y, r.w, r.h);
     }
-    // Dorf-Straßen
+    // Dorf-Straße: Markierung entlang der echten village_road-Daten
     if (zone === "village") {
-      ctx.fillStyle = "rgba(80,80,80,.9)";
-      ctx.fillRect(36, 300, 888, 60);
-      ctx.fillStyle = "rgba(255,255,255,.9)";
-      for (let x = 50; x < 900; x += 40) ctx.fillRect(x, 328, 20, 4);
+      const road = rooms.find((r) => r.id === "village_road");
+      if (road) {
+        ctx.fillStyle = "rgba(255,255,255,.55)";
+        for (let x = road.x + 14; x < road.x + road.w - 20; x += 40) {
+          ctx.fillRect(x, road.y + road.h / 2 - 2, 20, 4);
+        }
+      }
       // Dorf-Häuser Umrisse
       ctx.strokeStyle = "rgba(255,255,255,.15)"; ctx.lineWidth = 2;
       for (const r of rooms) {
@@ -1283,29 +1305,28 @@ document.addEventListener("DOMContentLoaded", () => {
         }
       }
     }
-    // Dielen mit versetzten Fugen
-    ctx.strokeStyle = "rgba(0,0,0,.25)";
-    ctx.lineWidth = 1;
-    let plankRow = 0;
-    for (let py = 52; py < W.h; py += 32, plankRow++) {
-      ctx.beginPath(); ctx.moveTo(24, py); ctx.lineTo(936, py); ctx.stroke();
-      const offx = (plankRow % 2) * 220;
-      for (let jx = 24 + offx; jx < 936; jx += 440) {
-        ctx.beginPath(); ctx.moveTo(jx, py); ctx.lineTo(jx, Math.min(py + 32, W.h)); ctx.stroke();
+    // Dielen mit versetzten Fugen — nur Villa (Holzboden), begrenzt aufs Haus
+    if (zone === "villa") {
+      ctx.strokeStyle = "rgba(0,0,0,.25)";
+      ctx.lineWidth = 1;
+      let plankRow = 0;
+      for (let py = 1200; py < 1892; py += 32, plankRow++) {
+        ctx.beginPath(); ctx.moveTo(800, py); ctx.lineTo(1612, py); ctx.stroke();
+        const offx = (plankRow % 2) * 220;
+        for (let jx = 800 + offx; jx < 1612; jx += 440) {
+          ctx.beginPath(); ctx.moveTo(jx, py); ctx.lineTo(jx, Math.min(py + 32, 1892)); ctx.stroke();
+        }
       }
+      // Teppiche mit Bordüre (Wohnzimmer + Schlafzimmer)
+      const rug = (x, y, w, h, c, edge) => {
+        ctx.fillStyle = c;
+        ctx.beginPath(); ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = edge; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.ellipse(x, y, w - 9, h - 7, 0, 0, Math.PI * 2); ctx.stroke();
+      };
+      rug(1260, 1520, 92, 40, "rgba(255,150,120,.12)", "rgba(255,150,120,.25)");
+      rug(960, 1320, 90, 42, "rgba(200,90,90,.14)", "rgba(200,90,90,.3)");
     }
-    // Teppiche mit Bordüre
-    const rug = (x, y, w, h, c, edge) => {
-      ctx.fillStyle = c;
-      ctx.beginPath(); ctx.ellipse(x, y, w, h, 0, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = edge; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.ellipse(x, y, w - 9, h - 7, 0, 0, Math.PI * 2); ctx.stroke();
-    };
-    rug(180, 258, 92, 40, "rgba(255,150,120,.12)", "rgba(255,150,120,.25)");
-    rug(480, 240, 120, 58, "rgba(200,90,90,.14)", "rgba(200,90,90,.3)");
-    rug(162, 505, 105, 42, "rgba(255,190,120,.12)", "rgba(255,190,120,.28)");
-    ctx.fillStyle = "rgba(160,60,60,.22)"; wRR(ctx, 360, 354, 240, 16, 8); ctx.fill();
-    ctx.fillStyle = "rgba(90,61,42,.8)"; wRR(ctx, 450, 500, 60, 18, 4); ctx.fill();
     // Wände: nur aktuelle Zone/Floor
     for (const wl of W.walls.filter((w) => w.zone === zone && w.floor === floor)) {
       const wg = ctx.createLinearGradient(0, wl.y, 0, wl.y + wl.h);
@@ -1342,108 +1363,113 @@ document.addEventListener("DOMContentLoaded", () => {
       ctx.fillStyle = "#fff"; ctx.textAlign = "center";
       ctx.fillText("← VILLA", 480, 487);
     }
-    // Raumbeschriftungen dezent auf dem Boden (Environment-Labels, kein Emoji)
+    // Raumbeschriftungen aus WORLD-Daten (keine festen Legacy-Texte)
     ctx.fillStyle = "rgba(255,235,210,.38)";
     ctx.font = "700 13px 'Hanken Grotesk', sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText("K Ü C H E", 110, 272);
-    ctx.fillText("W O H N E N", 480, 290);
-    ctx.fillText("G A M I N G", 790, 282);
-    ctx.fillText("C H I L L", 150, 552);
-    ctx.fillText("E I N G A N G", 600, 505);
-    ctx.fillText("F L U R", 480, 392);
-    // Fenster mit Nachtblick (Shapes only)
-    const winShape = (wx) => {
-      ctx.fillStyle = "#0e2a5c"; ctx.fillRect(wx - 35, 22, 72, 40);
-      ctx.fillStyle = "#f4f1de"; ctx.beginPath(); ctx.arc(wx + 15, 36, 7, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = "#fff";
-      ctx.beginPath(); ctx.arc(wx - 12, 48, 2, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(wx - 2, 40, 1.5, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(wx + 4, 52, 1.2, 0, Math.PI * 2); ctx.fill();
-      ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 3;
-      ctx.beginPath(); ctx.moveTo(wx - 20, 60); ctx.lineTo(wx + 5, 28); ctx.stroke();
-      ctx.strokeStyle = "#6b4a2c"; ctx.lineWidth = 4; ctx.strokeRect(wx - 35, 22, 72, 40);
-      ctx.beginPath(); ctx.moveTo(wx + 1, 22); ctx.lineTo(wx + 1, 62); ctx.stroke();
-      ctx.fillStyle = "#6e3030"; ctx.fillRect(wx - 47, 18, 12, 50); ctx.fillRect(wx + 35, 18, 12, 50);
-    };
-    winShape(150); winShape(480); winShape(810);
-    // Bilder an Wänden (abstrakte Geometrie)
-    const picture = (x, y, w, h, c1, c2) => {
-      ctx.fillStyle = "#2c2117"; ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
-      const g = ctx.createLinearGradient(x, y, x + w, y + h);
-      g.addColorStop(0, c1); g.addColorStop(1, c2);
-      ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
-      ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.moveTo(x + 5, y + h - 6); ctx.lineTo(x + w / 2, y + 6); ctx.lineTo(x + w - 5, y + h - 8); ctx.stroke();
-    };
-    picture(300, 284, 60, 26, "#1d4a5a", "#0e2a3a");
-    picture(560, 284, 60, 26, "#3a1d2a", "#2a0e1a");
-    picture(287, 450, 15, 38, "#2a3a1d", "#1a2a0e");
-    // Wanduhr (Zifferblatt statisch, Zeiger dynamisch)
-    ctx.fillStyle = "#f4ead2";
-    ctx.beginPath(); ctx.arc(30, 200, 10, 0, Math.PI * 2); ctx.fill();
-    ctx.strokeStyle = "#4a3524"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.arc(30, 200, 10, 0, Math.PI * 2); ctx.stroke();
-    ctx.fillStyle = "#4a3524";
-    for (let hh = 0; hh < 12; hh++) {
-      const a = (hh / 12) * Math.PI * 2;
-      ctx.beginPath(); ctx.arc(30 + 7 * Math.cos(a), 200 + 7 * Math.sin(a), 1, 0, Math.PI * 2); ctx.fill();
+    for (const r of rooms) {
+      if (r.id === "village_residential" || r.id === "village_road") continue;
+      if (r.w < 100 || r.h < 60) continue;
+      ctx.fillText(r.name.toUpperCase().split("").join(" "), r.x + r.w / 2, r.y + r.h / 2);
     }
-    // Ausgangstür + Schild (Puls dynamisch)
-    ctx.fillStyle = "#4a2f18"; ctx.fillRect(446, 558, 68, 26);
-    ctx.fillStyle = "#7a5636"; wRR(ctx, 452, 556, 56, 26, 4); ctx.fill();
-    ctx.fillStyle = "#ffd166"; ctx.beginPath(); ctx.arc(500, 569, 3, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#ffd98c"; ctx.font = "700 11px 'Hanken Grotesk', sans-serif"; ctx.textAlign = "center";
-    ctx.fillText("AUSGANG · VOICE", 480, 552);
-    // Marktstand (Mini-Markt): Theke + Markise + Kisten
-    ctx.fillStyle = "#6b4a2c"; ctx.fillRect(330, 462, 40, 36);
-    ctx.fillStyle = "#a97e4e"; ctx.fillRect(330, 458, 40, 8);
-    for (let sx = 0; sx < 4; sx++) {
-      ctx.fillStyle = sx % 2 ? "#c94f4f" : "#f4ead2";
-      ctx.beginPath();
-      ctx.moveTo(326 + sx * 11, 440); ctx.lineTo(337 + sx * 11, 440); ctx.lineTo(335 + sx * 11, 458); ctx.lineTo(324 + sx * 11, 458);
-      ctx.closePath(); ctx.fill();
+    // Fenster mit Nachtblick an der Villa-Nordwand (nur Villa EG)
+    if (zone === "villa" && floor === 0) {
+      const winShape = (wx, wy) => {
+        ctx.fillStyle = "#0e2a5c"; ctx.fillRect(wx - 35, wy - 20, 72, 40);
+        ctx.fillStyle = "#f4ead2"; ctx.beginPath(); ctx.arc(wx + 15, wy - 6, 7, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.beginPath(); ctx.arc(wx - 12, wy + 6, 2, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(wx - 2, wy - 2, 1.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(wx + 4, wy + 10, 1.2, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "rgba(255,255,255,.35)"; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.moveTo(wx - 20, wy + 18); ctx.lineTo(wx + 5, wy - 14); ctx.stroke();
+        ctx.strokeStyle = "#6b4a2c"; ctx.lineWidth = 4; ctx.strokeRect(wx - 35, wy - 20, 72, 40);
+        ctx.beginPath(); ctx.moveTo(wx + 1, wy - 20); ctx.lineTo(wx + 1, wy + 20); ctx.stroke();
+        ctx.fillStyle = "#6e3030"; ctx.fillRect(wx - 47, wy - 24, 12, 50); ctx.fillRect(wx + 35, wy - 24, 12, 50);
+      };
+      winShape(1000, 1406); winShape(1200, 1406); winShape(1400, 1406);
+      // Bilder an Wänden (Küche + Wohnzimmer, abstrakte Geometrie)
+      const picture = (x, y, w, h, c1, c2) => {
+        ctx.fillStyle = "#2c2117"; ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
+        const g = ctx.createLinearGradient(x, y, x + w, y + h);
+        g.addColorStop(0, c1); g.addColorStop(1, c2);
+        ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(x + 5, y + h - 6); ctx.lineTo(x + w / 2, y + 6); ctx.lineTo(x + w - 5, y + h - 8); ctx.stroke();
+      };
+      picture(880, 1450, 60, 26, "#1d4a5a", "#0e2a3a");
+      picture(1200, 1450, 60, 26, "#3a1d2a", "#2a0e1a");
+      // Wanduhr im Flur (Zifferblatt statisch, Zeiger dynamisch bei 900,1740)
+      ctx.fillStyle = "#f4ead2";
+      ctx.beginPath(); ctx.arc(900, 1740, 10, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = "#4a3524"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(900, 1740, 10, 0, Math.PI * 2); ctx.stroke();
+      ctx.fillStyle = "#4a3524";
+      for (let hh = 0; hh < 12; hh++) {
+        const a = (hh / 12) * Math.PI * 2;
+        ctx.beginPath(); ctx.arc(900 + 7 * Math.cos(a), 1740 + 7 * Math.sin(a), 1, 0, Math.PI * 2); ctx.fill();
+      }
+      // TV im Gaming-Raum (Flimmern dynamisch)
+      ctx.fillStyle = "#101418"; wRR(ctx, 1535, 1448, 70, 36, 4); ctx.fill();
+      ctx.fillStyle = "#79dce8"; ctx.fillRect(1540, 1454, 60, 24);
+      // Ausgangstür zum Dorf (Eingang Süd, Zeichnung an echter Tür 920,1860)
+      ctx.fillStyle = "#4a2f18"; ctx.fillRect(895, 1862, 50, 26);
+      ctx.fillStyle = "#7a5636"; wRR(ctx, 901, 1860, 38, 26, 4); ctx.fill();
+      ctx.fillStyle = "#ffd166"; ctx.beginPath(); ctx.arc(949, 1873, 3, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffd98c"; ctx.font = "700 11px 'Hanken Grotesk', sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("AUSGANG · DORF", 920, 1856);
     }
-    ctx.fillStyle = "#4a3524"; ctx.fillRect(326, 440, 4, 22); ctx.fillRect(366, 440, 4, 22);
-    ctx.fillStyle = "#7a5636"; ctx.fillRect(376, 470, 16, 14); ctx.fillRect(376, 486, 16, 14);
-    ctx.fillStyle = "#5a3d1e"; ctx.fillRect(300, 470, 16, 14);
-    // Job-Terminal: Säule + leuchtender Screen
-    ctx.fillStyle = "#2a2f3a"; wRR(ctx, 606, 482, 28, 36, 4); ctx.fill();
-    ctx.fillStyle = "#79dce8"; ctx.fillRect(611, 488, 18, 14);
-    ctx.fillStyle = "#04101f"; ctx.font = "700 9px sans-serif"; ctx.textAlign = "center";
-    ctx.fillText("JOB", 620, 499);
-    // Stadt-Board (Rathaus): Tafel + Pins
-    ctx.fillStyle = "#4a3524"; ctx.fillRect(566, 526, 28, 30);
-    ctx.fillStyle = "#f4ead2"; ctx.fillRect(570, 530, 20, 22);
-    ctx.fillStyle = "#c94f4f"; ctx.beginPath(); ctx.arc(576, 536, 2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#3f6ea5"; ctx.beginPath(); ctx.arc(583, 543, 2, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = "#ffd166"; ctx.beginPath(); ctx.arc(578, 547, 2, 0, Math.PI * 2); ctx.fill();
-    // Café-Grundstück: nur im Dorf (Zone village), Baustelle oder fertiges Gebäude
+    // Marktstand am Marktplatz (nur Dorf)
+    if (zone === "village") {
+      ctx.fillStyle = "#6b4a2c"; ctx.fillRect(1180, 690, 40, 36);
+      ctx.fillStyle = "#a97e4e"; ctx.fillRect(1180, 686, 40, 8);
+      for (let sx = 0; sx < 4; sx++) {
+        ctx.fillStyle = sx % 2 ? "#c94f4f" : "#f4ead2";
+        ctx.beginPath();
+        ctx.moveTo(1176 + sx * 11, 668); ctx.lineTo(1187 + sx * 11, 668); ctx.lineTo(1185 + sx * 11, 686); ctx.lineTo(1174 + sx * 11, 686);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = "#4a3524"; ctx.fillRect(1176, 668, 4, 22); ctx.fillRect(1216, 668, 4, 22);
+      ctx.fillStyle = "#7a5636"; ctx.fillRect(1226, 698, 16, 14); ctx.fillRect(1226, 714, 16, 14);
+      ctx.fillStyle = "#5a3d1e"; ctx.fillRect(1150, 698, 16, 14);
+      // Job-Terminal an der Post (570,570)
+      ctx.fillStyle = "#2a2f3a"; wRR(ctx, 556, 538, 28, 36, 4); ctx.fill();
+      ctx.fillStyle = "#79dce8"; ctx.fillRect(561, 544, 18, 14);
+      ctx.fillStyle = "#04101f"; ctx.font = "700 9px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("JOB", 570, 555);
+      // Stadt-Board am Rathaus (1200,430)
+      ctx.fillStyle = "#4a3524"; ctx.fillRect(1186, 400, 28, 30);
+      ctx.fillStyle = "#f4ead2"; ctx.fillRect(1190, 404, 20, 22);
+      ctx.fillStyle = "#c94f4f"; ctx.beginPath(); ctx.arc(1196, 410, 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#3f6ea5"; ctx.beginPath(); ctx.arc(1203, 417, 2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffd166"; ctx.beginPath(); ctx.arc(1198, 421, 2, 0, Math.PI * 2); ctx.fill();
+    }
+    // Café-Grundstück im Café-Raum (1660,780): Baustelle oder fertiges Gebäude
     if (zone === "village") {
       if (completedBuildings.has("cafe")) {
-        ctx.fillStyle = "rgba(0,0,0,.3)"; wRR(ctx, 638, 378, 114, 32, 6); ctx.fill();
-        ctx.fillStyle = "#6b4a2c"; wRR(ctx, 640, 380, 110, 28, 6); ctx.fill();
-        ctx.fillStyle = "#a97e4e"; wRR(ctx, 640, 380, 110, 8, 4); ctx.fill();
-        ctx.fillStyle = "#3f6ea5"; ctx.fillRect(680, 388, 24, 12);
-        ctx.fillStyle = "#e8e0d0"; ctx.fillRect(710, 388, 8, 6);
-        for (const [tx, ty] of [[660, 430], [730, 430]]) {
+        ctx.fillStyle = "rgba(0,0,0,.3)"; wRR(ctx, 1698, 800, 114, 32, 6); ctx.fill();
+        ctx.fillStyle = "#6b4a2c"; wRR(ctx, 1700, 802, 110, 28, 6); ctx.fill();
+        ctx.fillStyle = "#a97e4e"; wRR(ctx, 1700, 802, 110, 8, 4); ctx.fill();
+        ctx.fillStyle = "#3f6ea5"; ctx.fillRect(1740, 810, 24, 12);
+        ctx.fillStyle = "#e8e0d0"; ctx.fillRect(1770, 810, 8, 6);
+        for (const [tx, ty] of [[1720, 868], [1790, 868]]) {
           ctx.fillStyle = "#7a5636"; ctx.beginPath(); ctx.ellipse(tx, ty, 16, 11, 0, 0, Math.PI * 2); ctx.fill();
           ctx.fillStyle = "#a97e4e"; ctx.beginPath(); ctx.ellipse(tx, ty - 2, 12, 8, 0, 0, Math.PI * 2); ctx.fill();
         }
-        const cg = ctx.createRadialGradient(695, 362, 4, 695, 362, 40);
+        const cg = ctx.createRadialGradient(1755, 784, 4, 1755, 784, 40);
         cg.addColorStop(0, "rgba(255,210,140,.5)"); cg.addColorStop(1, "rgba(255,210,140,0)");
-        ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(695, 362, 40, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = cg; ctx.beginPath(); ctx.arc(1755, 784, 40, 0, Math.PI * 2); ctx.fill();
         ctx.fillStyle = "#ffd98c"; ctx.font = "700 12px 'Hanken Grotesk', sans-serif"; ctx.textAlign = "center";
-        ctx.fillText("CAFÉ", 695, 366);
+        ctx.fillText("CAFÉ", 1755, 788);
       } else {
         ctx.setLineDash([7, 5]);
         ctx.strokeStyle = "rgba(255,209,102,.8)";
         ctx.lineWidth = 2;
-        ctx.strokeRect(620, 360, 170, 110);
+        ctx.strokeRect(1680, 800, 160, 100);
         ctx.setLineDash([]);
         ctx.fillStyle = "#ffd98c"; ctx.font = "700 11px 'Hanken Grotesk', sans-serif"; ctx.textAlign = "center";
-        ctx.fillText("CAFÉ-BAUSTELLE", 705, 410);
+        ctx.fillText("CAFÉ-BAUSTELLE", 1760, 852);
       }
     }
     // Vignette
@@ -1712,22 +1738,18 @@ document.addEventListener("DOMContentLoaded", () => {
     ctx.drawImage(staticCanvas, (worldCam.x - vw / 2) * SS, (worldCam.y - vh / 2) * SS, vw * SS, vh * SS, 0, 0, bw, bh);
     const s = dpr * zoom;
     ctx.setTransform(s, 0, 0, s, dpr * (view.w / 2 - worldCam.x * zoom), dpr * (view.h / 2 - worldCam.y * zoom));
-    // Dynamik: Tür-Puls, Uhrzeiger, TV-Flimmern
-    const pulse = WORLD_REDUCED ? 30 : 26 + 5 * Math.sin(performance.now() / 450);
-    ctx.strokeStyle = "rgba(255,209,102,.75)";
-    ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.ellipse(480, 534, pulse + 12, pulse * 0.4, 0, 0, Math.PI * 2); ctx.stroke();
+    // Dynamik: Uhrzeiger (Flur) + TV-Flimmern (Gaming) — an echten Positionen
     const clockNow = new Date();
     const hourA = (((clockNow.getHours() % 12) + clockNow.getMinutes() / 60) / 12) * Math.PI * 2;
     const minA = (clockNow.getMinutes() / 60) * Math.PI * 2;
     ctx.strokeStyle = "#4a3524"; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(30, 200);
-    ctx.lineTo(30 + 4 * Math.cos(hourA - Math.PI / 2), 200 + 4 * Math.sin(hourA - Math.PI / 2)); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(30, 200);
-    ctx.lineTo(30 + 6 * Math.cos(minA - Math.PI / 2), 200 + 6 * Math.sin(minA - Math.PI / 2)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(900, 1740);
+    ctx.lineTo(900 + 4 * Math.cos(hourA - Math.PI / 2), 1740 + 4 * Math.sin(hourA - Math.PI / 2)); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(900, 1740);
+    ctx.lineTo(900 + 6 * Math.cos(minA - Math.PI / 2), 1740 + 6 * Math.sin(minA - Math.PI / 2)); ctx.stroke();
     if (!WORLD_REDUCED) {
       ctx.fillStyle = "rgba(160,220,255,.5)";
-      for (let st = 0; st < 8; st++) ctx.fillRect(440 + Math.random() * 50, 34 + Math.random() * 20, 2, 2);
+      for (let st = 0; st < 8; st++) ctx.fillRect(1540 + Math.random() * 50, 1454 + Math.random() * 20, 2, 2);
     }
     // Y-Sort: Möbel + Spieler nach Unterkante
     const items = [];
@@ -2080,11 +2102,11 @@ document.addEventListener("DOMContentLoaded", () => {
       if (id === "cafe" && !completedBuildings.has("cafe")) {
         completedBuildings.add("cafe");
         if (!worldDynamicSolids.some((s) => s.id === "cafe_counter")) {
-          worldDynamicSolids.push({ id: "cafe_counter", x: 640, y: 380, w: 110, h: 28, zone: "village", floor: 0 });
+          worldDynamicSolids.push({ id: "cafe_counter", x: 1700, y: 820, w: 110, h: 28, zone: "village", floor: 0 });
           changed = true;
         }
         if (!dynamicInteractables.some((it) => it.id === "cafe_counter")) {
-          dynamicInteractables.push({ id: "cafe_counter", type: "shop", shopId: "cafe", x: 740, y: 450, range: 55, room: "cafe", zone: "village", floor: 0 });
+          dynamicInteractables.push({ id: "cafe_counter", type: "shop", shopId: "cafe", x: 1760, y: 870, range: 55, room: "cafe", zone: "village", floor: 0 });
           changed = true;
         }
       }

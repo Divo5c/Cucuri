@@ -1434,7 +1434,7 @@ io.on("connection", (socket) => {
       );
     }
     let avatar = null, color = null, banned = false;
-    let spawn = { x: 1200, y: 1600, zone: "villa", floor: 0, room: "lounge" };
+    let spawn = { x: 1280, y: 1740, zone: "villa", floor: 0, room: "lounge" };
     try {
       const doc = await User.findOne({ username }, "avatar color isBanned lastWorldPos").lean();
       if (doc) {
@@ -1455,8 +1455,8 @@ io.on("connection", (socket) => {
             room: p.room || "lounge",
           };
           // Fallback wenn in Solid: sicheren Spawn nehmen
-          if (spawn.x < 100) spawn.x = 1200;
-          if (spawn.y < 100) spawn.y = 1600;
+          if (spawn.x < 100) spawn.x = 1280;
+          if (spawn.y < 100) spawn.y = 1740;
         }
       }
     } catch (err) {
