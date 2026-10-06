@@ -35,13 +35,27 @@ function isReservedUsername(name) {
 // gilt dieses Limit nur pro Instanz, nicht global. Dann Redis o.ä. nötig.
 const MAX_LOGIN_FAILS = 10;
 const LOGIN_COOLDOWN_MS = 15 * 60 * 1000;
-const MAX_REGISTER_PER_HOUR = 10;
+const MAX_REGISTER_ATTEMPTS_PER_HOUR = 60; // Versuche pro IP+Stunde (Anti-Hammering)
+const MAX_REGISTER_PER_HOUR = 30; // erfolgreiche Accounts pro IP+Stunde (Anti-Bot, klassenfreundlich)
 const REGISTER_WINDOW_MS = 60 * 60 * 1000;
 const RATE_MAP_MAX = 5000; // Deckel gegen Memory-Wachstum
 const loginFails = new Map(); // "ip|user" -> { count, until }
-const registerHits = new Map(); // ip -> [timestamps]
+const registerHits = new Map(); // ip -> { attempts: [ts], created: [ts] }
 function clientIp(socket) {
-  return (socket && socket.handshake && socket.handshake.address) || "unknown";
+  // Hinter Render steht ein Reverse-Proxy: handshake.address wäre sonst für
+  // ALLE User dieselbe Proxy-IP (ein globales Limit!). Render setzt
+  // x-forwarded-for mit der echten Client-IP (ganz links).
+  try {
+    const h = socket && socket.handshake;
+    const xff = h && h.headers && h.headers["x-forwarded-for"];
+    if (typeof xff === "string" && xff.length) {
+      const first = xff.split(",")[0].trim().slice(0, 64);
+      if (/^[0-9a-fA-F.:]+$/.test(first)) return first;
+    }
+    return (h && h.address) || "unknown";
+  } catch {
+    return "unknown";
+  }
 }
 // Abgelaufene Einträge + Überlauf entsorgen (kein Memory Leak).
 function sweepRateMaps() {
@@ -51,9 +65,10 @@ function sweepRateMaps() {
     // müssen erhalten bleiben, sonst erreicht niemand je das Limit.
     if (v.until !== 0 && v.until <= now) loginFails.delete(k);
   }
-  for (const [k, arr] of registerHits) {
-    const fresh = arr.filter((t) => now - t < REGISTER_WINDOW_MS);
-    if (fresh.length) registerHits.set(k, fresh);
+  for (const [k, e] of registerHits) {
+    const attempts = (e.attempts || []).filter((t) => now - t < REGISTER_WINDOW_MS);
+    const created = (e.created || []).filter((t) => now - t < REGISTER_WINDOW_MS);
+    if (attempts.length || created.length) registerHits.set(k, { attempts, created });
     else registerHits.delete(k);
   }
   for (const m of [loginFails, registerHits]) {
@@ -83,14 +98,29 @@ function recordLoginFail(ip, username) {
 function resetLoginFails(ip, username) {
   loginFails.delete(loginRateKey(ip, username));
 }
+function registerEntry(ip) {
+  const e = registerHits.get(ip) || { attempts: [], created: [] };
+  const now = Date.now();
+  e.attempts = e.attempts.filter((t) => now - t < REGISTER_WINDOW_MS);
+  e.created = e.created.filter((t) => now - t < REGISTER_WINDOW_MS);
+  return e;
+}
+// Nur Versuche zählen hier; erfolgreiche Accounts werden erst nach dem
+// Speichern verbucht (registerCreated). Fehlversuche (z. B. Name vergeben)
+// verbrennen also kein Budget mehr.
 function registerAllowed(ip) {
   sweepRateMaps();
-  const now = Date.now();
-  const arr = (registerHits.get(ip) || []).filter((t) => now - t < REGISTER_WINDOW_MS);
-  if (arr.length >= MAX_REGISTER_PER_HOUR) return false;
-  arr.push(now);
-  registerHits.set(ip, arr);
+  const e = registerEntry(ip);
+  if (e.attempts.length >= MAX_REGISTER_ATTEMPTS_PER_HOUR) return false;
+  if (e.created.length >= MAX_REGISTER_PER_HOUR) return false;
+  e.attempts.push(Date.now());
+  registerHits.set(ip, e);
   return true;
+}
+function registerCreated(ip) {
+  const e = registerEntry(ip);
+  e.created.push(Date.now());
+  registerHits.set(ip, e);
 }
 
 // Welt für alle eingeloggten User offen (gebannte User können sich ohnehin
@@ -1034,6 +1064,7 @@ io.on("connection", (socket) => {
         "Dieser Username ist leider nicht verfügbar.",
       );
     // Rate-Limit gegen Bot-Registrierungen (pro IP, pro Stunde).
+    // Fehlversuche zählen nicht als erstellte Accounts (siehe registerCreated).
     if (!registerAllowed(clientIp(socket)))
       return socket.emit(
         "registerError",
@@ -1052,6 +1083,7 @@ io.on("connection", (socket) => {
       const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
       const newUser = new User({ username, password: passwordHash });
       await newUser.save();
+      registerCreated(clientIp(socket));
 
       socket.emit("registerSuccess");
       broadcastUserList();

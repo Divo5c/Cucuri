@@ -280,7 +280,7 @@ Ränge/Level sind **abgeleitet** (`level = floor(xp/150)+1`, Rang über Level-Sc
 ## 4. Sicherheit
 
 - **Passwörter:** bcrypt Cost 12; Lazy-Migration alter Klartext-Accounts; Rate-Limit **10 Fehlversuche pro IP+Username → 15 min Cooldown** (Vergleich vor bcrypt = CPU-Schutz).
-- **Registrierung:** Format-Whitelist (3–20 Zeichen), reservierte Namen (Divo, Admin, System …), 10 Registrierungen/Stunde pro IP.
+- **Registrierung:** Format-Whitelist (3–20 Zeichen), reservierte Namen (Divo, Admin, System …), max. 30 erstellte Accounts + 60 Versuche pro Stunde pro IP (Fehlversuche wie „Name vergeben" verbrauchen kein Account-Budget).
 - **Kein Username-Orakel:** vergebene/reservierte Namen geben dieselbe neutrale Antwort.
 - **Server-autoritativ:** Economy (Preise, Beträge), Jobs (Ziele, Dauer, Auszahlung), Ränge/XP und Admin-Aktionen werden ausschließlich serverseitig validiert; Client-Eingaben werden gegen Whitelists (Zonen, Räume, Items, Farben, Avatare) geprüft.
 - **XSS:** Chat/Bubbles/Listen arbeiten mit `textContent`, keine `innerHTML`-Nutzung mit User-Daten.
