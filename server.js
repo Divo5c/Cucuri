@@ -93,10 +93,12 @@ function registerAllowed(ip) {
   return true;
 }
 
-const PUBLIC_WORLD_ENABLED = false; // Production: nur Admin Divo sieht die Welt
+// Welt für alle eingeloggten User offen (gebannte User können sich ohnehin
+// nicht einloggen; worldJoin prüft den Bann zusätzlich noch einmal).
+const PUBLIC_WORLD_ENABLED = true;
 function isAdminUser(username) { return username === "Divo"; }
 function isWorldAllowed(username) {
-  // Test-Bypass strikt hinter Env abgesichert, Standard false, Production niemals aktiv
+  // Test-Bypass strikt hinter Env abgesichert, Standard false.
   if (process.env.ALLOW_TEST_BYPASS === "true" && username && username.startsWith("Tmp")) return true;
   return PUBLIC_WORLD_ENABLED || isAdminUser(username);
 }
@@ -156,6 +158,10 @@ const userSchema = new mongoose.Schema({
   color: { type: String, default: null },
   avatar: { type: String, default: null },
   coins: { type: Number, default: 100 },
+  xp: { type: Number, default: 0 },
+  hunger: { type: Number, default: 100 },
+  hungerUpdatedAt: { type: Date, default: Date.now },
+  bitten: { type: Boolean, default: false }, // Zombie-Biss: grün bis wieder gegessen
   inventory: { type: [{ _id: false, id: String, qty: Number }], default: [] },
   lastWorldPos: { type: { _id: false, x: Number, y: Number, room: String, zone: String, floor: Number }, default: undefined },
 });
@@ -224,36 +230,122 @@ const ITEM_CATALOG = {};
 for (const shop of Object.values(SHOPS)) {
   for (const item of shop.items) ITEM_CATALOG[item.id] = { name: item.name, price: item.price };
 }
-// Lieferziele: nur im Dorf (Postbotenjob) — Villa ist Wohnort, kein Lieferziel
-const DROP_SPOTS = [
-  { id: "drop_post", room: "post", zone: "village", floor: 0, x: 570, y: 570, label: "Postschalter" },
-  { id: "drop_shop", room: "shop", zone: "village", floor: 0, x: 1830, y: 570, label: "Shop-Theke" },
-  { id: "drop_park", room: "park", zone: "village", floor: 0, x: 600, y: 850, label: "Parkbank" },
-  { id: "drop_village_center", room: "village_center", zone: "village", floor: 0, x: 1200, y: 700, label: "Marktplatz" },
-  { id: "drop_cafe", room: "cafe", zone: "village", floor: 0, x: 1760, y: 850, label: "Café-Tresen" },
+
+// ===== Ränge (Metall) + XP/Level (server-autoritativ) =====
+// 150 XP = 1 Level. Rang hängt am Level: Bronze ab 1, Silber ab 5, Gold ab 10,
+// Platin ab 15, Diamant ab 20. Höhere Ränge schalten bessere Jobs frei.
+// Divo (Admin) hat einen eigenen Rang ÜBER Diamant — unabhängig von XP.
+const RANKS = [
+  { id: "bronze", name: "Bronze", minLevel: 1, color: "#e8a06b" },
+  { id: "silber", name: "Silber", minLevel: 5, color: "#c9d1d9" },
+  { id: "gold", name: "Gold", minLevel: 10, color: "#ffd166" },
+  { id: "platin", name: "Platin", minLevel: 15, color: "#7dd3fc" },
+  { id: "diamant", name: "Diamant", minLevel: 20, color: "#b9f2ff" },
 ];
-const JOB_DELIVERY = { id: "delivery", name: "Postbote", reward: 40, minSeconds: 5 };
-// Bauprojekte: Café ausschließlich im Dorf (Zone village)
+const DIVO_RANK = { id: "divo", name: "Divo", color: "#ff5d6c" }; // höchster Rang
+const XP_PER_LEVEL = 150;
+function levelFromXp(xp) {
+  return Math.max(1, Math.floor(Math.max(0, xp || 0) / XP_PER_LEVEL) + 1);
+}
+function rankIndexFromLevel(level) {
+  let idx = 0;
+  RANKS.forEach((r, i) => { if (level >= r.minLevel) idx = i; });
+  return idx;
+}
+function rankFromLevel(level) { return RANKS[rankIndexFromLevel(level)]; }
+function progressionPayload(xp, username) {
+  const level = levelFromXp(xp);
+  if (username === "Divo") {
+    return {
+      xp: Math.max(0, xp || 0),
+      level,
+      rankId: DIVO_RANK.id,
+      rankName: DIVO_RANK.name,
+      rankColor: DIVO_RANK.color,
+      nextLevelXp: level * XP_PER_LEVEL,
+      nextRank: null,
+    };
+  }
+  const rank = rankFromLevel(level);
+  const nextRank = RANKS[rankIndexFromLevel(level) + 1] || null;
+  return {
+    xp: Math.max(0, xp || 0),
+    level,
+    rankId: rank.id,
+    rankName: rank.name,
+    rankColor: rank.color,
+    nextLevelXp: level * XP_PER_LEVEL,
+    nextRank: nextRank ? { id: nextRank.id, name: nextRank.name, minLevel: nextRank.minLevel } : null,
+  };
+}
+
+// ===== Welt-Zonen/Räume (Spiegel der Client-Karte, für worldMove-Validierung) =====
+// Zone = Karten-Ebene (Stadt draußen + ein Innenraum pro Gebäude), Room = Voice-Gruppe.
+const WORLD_ZONES = ["city", "cityhall", "post", "gaming", "chill", "shop", "cafe", "villa"];
+const WORLD_ROOMS = ["city", "cityhall", "post", "gaming", "chill", "shop", "cafe", "villa_living", "villa_studio"];
+
+// ===== Jobs: datengetrieben, mit Rang-Gates + XP. Ziele = Punktpositionen =====
+// (Zone/Room/Koordinaten entsprechen der Client-Karte in public/script.js).
+const JOB_SPOTS = {
+  city_center:   { room: "city", zone: "city", x: 820, y: 610, label: "Brunnen" },
+  city_hall:     { room: "city", zone: "city", x: 240, y: 465, label: "Rathaus-Treppe" },
+  post_out:      { room: "city", zone: "city", x: 590, y: 465, label: "Post-Eingang" },
+  market_out:    { room: "city", zone: "city", x: 220, y: 548, label: "Markt-Eingang" },
+  park_north:    { room: "city", zone: "city", x: 1450, y: 640, label: "Parkbäume" },
+  park_pond:     { room: "city", zone: "city", x: 1500, y: 730, label: "Parkteich" },
+  park_south:    { room: "city", zone: "city", x: 1520, y: 900, label: "Parkwiese" },
+  post_counter:  { room: "post", zone: "post", x: 900, y: 230, label: "Post-Theke" },
+  market_counter:{ room: "shop", zone: "shop", x: 790, y: 640, label: "Markt-Theke" },
+  gaming_tv:     { room: "gaming", zone: "gaming", x: 1300, y: 210, label: "Gaming-TVs" },
+  gaming_arcade: { room: "gaming", zone: "gaming", x: 1220, y: 360, label: "Arcade-Ecke" },
+  cafe_counter:  { room: "cafe", zone: "cafe", x: 1240, y: 655, label: "Café-Tresen" },
+  cafe_table:    { room: "cafe", zone: "cafe", x: 1150, y: 810, label: "Café-Tisch" },
+  studio_desk:   { room: "villa_studio", zone: "villa", x: 1060, y: 220, label: "Mischpult" },
+  studio_speaker:{ room: "villa_studio", zone: "villa", x: 990, y: 410, label: "Studio-Boxen" },
+};
+const JOBS = [
+  {
+    id: "delivery", name: "Paketbote", minRank: 0,
+    desc: "Trage Pakete durch die Stadt — zur Post-Theke, zum Markt oder zu Zielen draußen.",
+    reward: 40, xp: 30, minSeconds: 10,
+    spots: ["post_counter", "market_counter", "city_center", "city_hall", "post_out", "market_out"],
+  },
+  {
+    id: "gardener", name: "Stadtgärtner", minRank: 1,
+    desc: "Versorge den Park: Teich, Bäume und Wiese brauchen Pflege.",
+    reward: 55, xp: 40, minSeconds: 12,
+    spots: ["park_pond", "park_north", "park_south", "city_center"],
+  },
+  {
+    id: "technician", name: "Techniker", minRank: 2,
+    desc: "Repariere TVs in der Gaming-Halle und das Mischpult im Studio.",
+    reward: 75, xp: 55, minSeconds: 14,
+    spots: ["gaming_tv", "gaming_arcade", "studio_desk"],
+  },
+  {
+    id: "barista", name: "Barista", minRank: 2, needsBuilding: "cafe",
+    desc: "Serviere Kuchen und Kakao im Café (erst verfügbar, wenn die Stadt es gebaut hat).",
+    reward: 80, xp: 60, minSeconds: 14,
+    spots: ["cafe_counter", "cafe_table"],
+  },
+  {
+    id: "dj", name: "DJ", minRank: 3,
+    desc: "Lege im Villa-Studio auf — nur Profis kommen an die Boxen.",
+    reward: 100, xp: 80, minSeconds: 16,
+    spots: ["studio_desk", "studio_speaker"],
+  },
+];
+// Bauprojekte: Café im Süden der Stadt, Spenden über das Rathaus.
 const CITY_PROJECTS = [
   {
     id: "cafe",
     name: "Café",
-    desc: "Gemütliches Café im Dorf — Baustelle bei 500 Coins fertig.",
+    desc: "Gemütliches Café an der Hauptstraße — bei 500 Coins fertig gebaut.",
     cost: 500,
-    zone: "village",
-    building: {
-      id: "cafe",
-      zone: "village",
-      counter: { x: 640, y: 380, w: 110, h: 28 },
-      tables: [{ x: 660, y: 430 }, { x: 730, y: 430 }],
-      sign: { x: 695, y: 366, text: "CAFÉ" },
-    },
   },
 ];
-const BUILDINGS = {};
-for (const p of CITY_PROJECTS) BUILDINGS[p.id] = p.building;
-// Laufende Lieferjobs pro Username (kein Doppel-Job, keine Doppel-Auszahlung)
-const activeJobs = new Map(); // username -> { targetId, reward, startedAt }
+// Laufende Jobs pro Username (kein Doppel-Job, keine Doppel-Auszahlung)
+const activeJobs = new Map(); // username -> { jobId, spotId, reward, xp, startedAt, ...spot }
 
 function isValidAmount(n) {
   return Number.isInteger(n) && n > 0 && n <= 1000000;
@@ -311,6 +403,54 @@ async function emitEconomy(socket, username) {
     console.error("economyData Fehler:", err.message);
   }
 }
+
+// ===== XP / Level / Rang: vergeben, live an alle Sockets + Welt-Nametags =====
+async function awardXp(username, amount) {
+  if (!Number.isFinite(amount) || amount === 0) return null;
+  const prevDoc = await User.findOne({ username }, "xp").lean();
+  const prevLevel = levelFromXp(prevDoc?.xp || 0);
+  const u = await User.findOneAndUpdate(
+    { username },
+    { $inc: { xp: amount } },
+    { new: true, projection: "xp" },
+  ).lean();
+  if (!u) return null;
+  return pushProgression(username, u.xp || 0, prevLevel);
+}
+async function setXp(username, amount) {
+  const value = Math.max(0, Math.min(1000000, Math.floor(amount)));
+  const prevDoc = await User.findOne({ username }, "xp").lean();
+  const prevLevel = levelFromXp(prevDoc?.xp || 0);
+  const u = await User.findOneAndUpdate(
+    { username },
+    { $set: { xp: value } },
+    { new: true, projection: "xp" },
+  ).lean();
+  if (!u) return null;
+  return pushProgression(username, u.xp || 0, prevLevel);
+}
+function pushProgression(username, xp, prevLevel) {
+  const data = progressionPayload(xp, username);
+  const leveledUp = data.level > prevLevel;
+  for (const [sid, uname] of sessions) {
+    if (uname !== username) continue;
+    const s = io.sockets.sockets.get(sid);
+    if (!s) continue;
+    s.data.prog = data;
+    s.emit("xpUpdate", { ...data, leveledUp });
+  }
+  // Welt-Nametags aktuell halten (Rang sichtbar für alle)
+  let changed = false;
+  for (const rec of worldUsers.values()) {
+    if (rec.username !== username) continue;
+    rec.level = data.level;
+    rec.rankName = data.rankName;
+    rec.rankColor = data.rankColor;
+    changed = true;
+  }
+  if (changed) broadcastWorld();
+  return { ...data, leveledUp };
+}
 function cityLevel(completedCount) {
   return 1 + completedCount;
 }
@@ -353,7 +493,7 @@ function saveWorldPos(socket) {
     const username = sessions.get(socket.id);
     const rec = worldUsers.get(socket.id);
     if (!username || !rec) return;
-    const pos = { x: Math.round(rec.x), y: Math.round(rec.y), room: rec.room, zone: rec.zone || "villa", floor: rec.floor || 0 };
+    const pos = { x: Math.round(rec.x), y: Math.round(rec.y), room: rec.room, zone: rec.zone || "city", floor: rec.floor || 0 };
     User.updateOne({ username }, { $set: { lastWorldPos: pos } }).catch((err) =>
       console.error("lastWorldPos Fehler:", err.message),
     );
@@ -366,31 +506,8 @@ function saveWorldPos(socket) {
 
 const sessions = new Map(); // socket.id -> username
 const voiceRoomsUsers = new Map(); // roomId -> Set(socket.id)
-const WORLD_W = 2400, WORLD_H = 1800;
-const worldUsers = new Map(); // socket.id -> {username,x,y,room,zone,floor,seat,avatar,color,banned,tempBanned}
-const WORLD_ZONES = ["villa", "village"];
-const WORLD_FLOORS = { villa: [0, 1], village: [0] };
-const WORLD_ROOMS = [
-  "lounge", "kitchen", "living_room", "gaming", "chill",
-  "toilet", "bedroom", "bedroom2", "bathroom", "office", "dining", "storage", "hallway_up", "balcony", "entrance",
-  "village_center", "village_road", "cafe", "shop", "post", "park", "rathaus", "village_house_01", "village_house_02", "village_house_03", "village_residential",
-  "house_01_entry", "house_01_living", "house_01_kitchen", "house_01_bath", "house_01_bedroom", "house_02_entry", "house_02_living", "house_02_kitchen", "house_02_bath", "house_02_guest"
-];
-// NPC Server Authority — 4 NPCs, waypoints, state machine
-const NPCS_SERVER = [
-  { id: "npc_post", name: "Postmitarbeiter", zone: "village", floor: 0, x: 570, y: 570, target: "village_center", state: "working", speed: 45 },
-  { id: "npc_anna", name: "Anna", zone: "village", floor: 0, x: 1200, y: 700, target: "shop", state: "walking", speed: 50 },
-  { id: "npc_ben", name: "Ben", zone: "village", floor: 0, x: 1830, y: 570, target: "park", state: "walking", speed: 48 },
-  { id: "npc_cafe", name: "Café-Mitarbeiter", zone: "village", floor: 0, x: 1760, y: 850, target: "cafe", state: "working", speed: 0 },
-];
-const VILLAGE_WAYPOINTS_SERVER = {
-  post: { x: 570, y: 570 }, shop: { x: 1830, y: 570 }, cafe: { x: 1760, y: 850 }, park: { x: 600, y: 850 },
-  rathaus: { x: 1200, y: 430 }, village_center: { x: 1200, y: 700 }, villa_gate: { x: 1200, y: 1080 },
-};
-let doorStates = new Map(); // doorId -> "open"/"closed" (default closed for house doors, open for interior)
-// House doors default closed, interior doors open
-for (const id of ["house_01_front", "house_02_front"]) doorStates.set(id, "closed");
-for (const id of ["kitchen_lounge", "living_lounge", "gaming_lounge"]) doorStates.set(id, "open");
+const WORLD_W = 1600, WORLD_H = 1000;
+const worldUsers = new Map(); // socket.id -> {username,x,y,room,zone,floor,seat,avatar,color,banned,tempBanned,level,rankName,rankColor}
 let lastWorldBroadcast = 0;
 
 function broadcastWorld() {
@@ -414,36 +531,200 @@ function leaveWorld(socket) {
   saveWorldPos(socket);
   if (worldUsers.delete(socket.id)) broadcastWorld();
 }
-// NPC Server Tick — 10 Hz, Broadcast 400ms
+
+// ===== Hunger (server-autoritativ, lazy Decay) =====
+// 100 → 0 in ~45 Minuten. Bei 0 läuft man deutlich langsamer. Essen (Inventar)
+// füllt den Balken; nach einem Zombie-Biss ist er auf 0 und man bleibt grün,
+// bis man sich wieder auf über 50 aufgefüllt hat.
+const HUNGER_RATE_PER_SEC = 100 / (45 * 60);
+const EDIBLE = { snack: 30, water: 15, coffee: 20, cake: 40, cocoa: 25 };
+const hungerCache = new Map(); // username -> { v, at } (RAM, Persistenz bei wichtigen Momenten)
+function decayedHunger(doc) {
+  if (!doc) return 100;
+  const base = typeof doc.hunger === "number" ? doc.hunger : 100;
+  const at = doc.hungerUpdatedAt ? new Date(doc.hungerUpdatedAt).getTime() : Date.now();
+  return Math.max(0, Math.min(100, base - ((Date.now() - at) / 1000) * HUNGER_RATE_PER_SEC));
+}
+function persistHunger(username, value) {
+  hungerCache.set(username, { v: value, at: Date.now() });
+  User.updateOne({ username }, { $set: { hunger: value, hungerUpdatedAt: new Date() } })
+    .catch((err) => console.error("persistHunger Fehler:", err.message));
+}
+function emitHunger(username) {
+  const c = hungerCache.get(username);
+  if (!c) return;
+  for (const [sid, uname] of sessions) {
+    if (uname !== username) continue;
+    const s = io.sockets.sockets.get(sid);
+    if (s) s.emit("hungerUpdate", { hunger: Math.round(c.v) });
+  }
+}
+// Regelmäßiger Hunger-Tick:online User langsam abfallen lassen (20s Takt,
+// DB-Persistenz alle ~2.5 min — Restart verliert also maximal wenig).
 setInterval(() => {
-  for (const npc of NPCS_SERVER) {
-    if (npc.speed === 0) continue; // working/cafe
-    const wp = VILLAGE_WAYPOINTS_SERVER[npc.target];
-    if (!wp) continue;
-    const dx = wp.x - npc.x, dy = wp.y - npc.y;
-    const dist = Math.hypot(dx, dy);
-    if (dist < 10) {
-      const keys = Object.keys(VILLAGE_WAYPOINTS_SERVER);
-      let next;
-      do { next = keys[Math.floor(Math.random() * keys.length)]; } while (next === npc.target);
-      npc.target = next;
-      npc.state = "idle";
-    } else {
-      const step = npc.speed * 0.1;
-      npc.x += (dx / dist) * step;
-      npc.y += (dy / dist) * step;
-      npc.state = "walking";
-      // clamp
-      npc.x = Math.max(0, Math.min(WORLD_W, npc.x));
-      npc.y = Math.max(0, Math.min(WORLD_H, npc.y));
+  const touched = new Map();
+  for (const [sid, uname] of sessions) {
+    const c = hungerCache.get(uname) || { v: 100, at: Date.now() };
+    const v = Math.max(0, c.v - (Date.now() - c.at) / 1000 * HUNGER_RATE_PER_SEC);
+    hungerCache.set(uname, { v, at: Date.now() });
+    touched.set(uname, v);
+  }
+  for (const [uname, v] of touched) {
+    emitHunger(uname);
+    if (Math.random() < 0.125) {
+      User.updateOne({ username: uname }, { $set: { hunger: v, hungerUpdatedAt: new Date() } })
+        .catch((err) => console.error("hungerTick Fehler:", err.message));
     }
   }
-}, 100);
+}, 20000);
+
+// ===== Boden-Items: droppen + aufheben =====
+const groundDrops = new Map(); // dropId -> { id, itemId, qty, x, y, zone, room, by, at }
+const DROP_LIFETIME_MS = 5 * 60000;
+function groundPayload() {
+  return Array.from(groundDrops.values()).map((d) => ({
+    id: d.id, itemId: d.itemId, qty: d.qty, x: d.x, y: d.y, zone: d.zone, room: d.room,
+  }));
+}
+function broadcastGround() {
+  io.emit("groundUpdate", { drops: groundPayload() });
+}
+async function removeInventory(username, itemId, qty) {
+  const user = await User.findOne({ username });
+  if (!user) throw new Error("User nicht gefunden.");
+  const line = (user.inventory || []).find((l) => l.id === itemId);
+  if (!line || (line.qty || 0) < qty) throw new Error("Nicht genug im Inventar.");
+  line.qty -= qty;
+  if (line.qty <= 0) user.inventory = user.inventory.filter((l) => l.id !== itemId);
+  await user.save();
+}
 setInterval(() => {
-  // Filter café NPC wenn Café nicht fertig (Status aus RAM-Cache, kein DB-Read)
-  const showCafe = cityStatusCache.get("cafe") === "completed";
-  io.emit("npcUpdate", NPCS_SERVER.filter((n) => n.id !== "npc_cafe" || showCafe));
-}, 400);
+  const now = Date.now();
+  let changed = false;
+  for (const [id, d] of groundDrops) {
+    if (now - d.at > DROP_LIFETIME_MS) { groundDrops.delete(id); changed = true; }
+  }
+  if (changed) broadcastGround();
+}, 30000);
+
+// ===== Stromausfall + Zombie: seltene Zufalls-Events (server-autoritativ) =====
+// Algorithmus: alle 30s ein Würfelwurf, NUR wenn Leute in der Welt sind —
+// Blackout p ≈ 3%/Tick, Zombie p ≈ 2.2%/Tick, plus 10 min Abklingzeit nach
+// jedem Event und 6 min Auto-Ende (falls niemand repariert). Erwartung: ca.
+// alle 15-30 aktiven Minuten ein Event, nie beides direkt nacheinander.
+// Für Tests per ENV überschreibbar: BLACKOUT_CHANCE / ZOMBIE_CHANCE (0..1).
+const WORLD_EVENT_TICK_MS = 30000;
+const BLACKOUT_CHANCE = Math.min(1, Math.max(0, Number(process.env.BLACKOUT_CHANCE ?? 0.03)));
+const ZOMBIE_CHANCE = Math.min(1, Math.max(0, Number(process.env.ZOMBIE_CHANCE ?? 0.022)));
+const BLACKOUT_AUTO_END_MS = 6 * 60000;
+const BLACKOUT_COOLDOWN_MS = 10 * 60000;
+const ZOMBIE_COOLDOWN_MS = 10 * 60000;
+const ZOMBIE_LIFETIME_MS = 90000;
+const ZOMBIE_SPEED = 115; // Spieler sind mit 175 unterwegs — man kann entkommen
+const POWER_BOX = { x: 1500, y: 952 };
+let blackout = { active: false, startedAt: 0 };
+let lastBlackoutEnd = 0;
+let zombie = null; // { x, y, tx, ty, spawnedAt, biteAt }
+let lastZombieEnd = 0;
+
+function systemChat(msg, color) {
+  io.emit("chatMessage", {
+    username: "System",
+    msg,
+    timestamp: new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }),
+    color: color || "#8ef58e",
+    avatar: "⚡",
+  });
+}
+
+function startBlackout() {
+  blackout = { active: true, startedAt: Date.now() };
+  io.emit("blackoutUpdate", { active: true });
+  systemChat("⚡ STROMAUSFALL! Die Stadt ist dunkel — jemand muss den Stromkasten im Park reparieren!", "#ffd166");
+}
+
+function endBlackout(fixedBy) {
+  blackout = { active: false, startedAt: 0 };
+  lastBlackoutEnd = Date.now();
+  io.emit("blackoutUpdate", { active: false, fixedBy: fixedBy || null });
+}
+
+function spawnZombie() {
+  const edges = [[40, 40], [1560, 40], [40, 960], [1560, 960], [820, 40], [820, 960]];
+  let best = edges[0], bestD = -1;
+  for (const e of edges) {
+    let d = Infinity;
+    for (const u of worldUsers.values()) {
+      if (u.zone !== "city") continue;
+      d = Math.min(d, Math.hypot(u.x - e[0], u.y - e[1]));
+    }
+    if (d > bestD) { bestD = d; best = e; }
+  }
+  zombie = { x: best[0], y: best[1], tx: best[0], ty: best[1], spawnedAt: Date.now(), biteAt: 0 };
+  io.emit("zombieUpdate", { zombie: { x: zombie.x, y: zombie.y } });
+  systemChat("🧟 Ein Zombie ist in der Stadt! Draußen seid ihr nicht sicher — ab in die Häuser!", "#8ef58e");
+}
+
+async function bitePlayer(username, rec) {
+  zombie.biteAt = Date.now();
+  try {
+    await User.updateOne({ username }, { $set: { bitten: true, hunger: 0, hungerUpdatedAt: new Date() } });
+  } catch (err) {
+    console.error("bitePlayer Fehler:", err.message);
+  }
+  hungerCache.set(username, { v: 0, at: Date.now() });
+  rec.zombie = true;
+  for (const [sid, uname] of sessions) {
+    if (uname !== username) continue;
+    const s = io.sockets.sockets.get(sid);
+    if (s) s.emit("zombieBitten", { message: "🧟 Der Zombie hat dich gebissen! Dein Hunger ist auf 0 — iss etwas, um dich zu erholen." });
+  }
+  systemChat(`🧟 ${username} wurde vom Zombie gebissen! (grün + leerer Hunger, bis etwas gegessen wird)`);
+  zombie = null; // Nach dem Biss verschwindet der Zombie wieder
+  lastZombieEnd = Date.now();
+  io.emit("zombieUpdate", { zombie: null });
+  broadcastWorld();
+}
+
+setInterval(() => {
+  const now = Date.now();
+  if (blackout.active && now - blackout.startedAt > BLACKOUT_AUTO_END_MS) endBlackout(null);
+  if (zombie && now - zombie.spawnedAt > ZOMBIE_LIFETIME_MS) {
+    zombie = null;
+    lastZombieEnd = now;
+    io.emit("zombieUpdate", { zombie: null });
+    systemChat("🧟 Der Zombie ist wieder verschwunden …");
+  }
+  if (worldUsers.size === 0) return;
+  if (!blackout.active && now - lastBlackoutEnd > BLACKOUT_COOLDOWN_MS && Math.random() < BLACKOUT_CHANCE) startBlackout();
+  if (!zombie && now - lastZombieEnd > ZOMBIE_COOLDOWN_MS && Math.random() < ZOMBIE_CHANCE) spawnZombie();
+}, WORLD_EVENT_TICK_MS);
+
+// Zombie-Tick (200 ms): jagt den nächsten Spieler DRAUSSEN — Häuser sind sicher.
+setInterval(() => {
+  if (!zombie) return;
+  let target = null, bd = Infinity;
+  for (const u of worldUsers.values()) {
+    if (u.zone !== "city" || u.banned || u.tempBanned) continue;
+    const d = Math.hypot(u.x - zombie.x, u.y - zombie.y);
+    if (d < bd) { bd = d; target = u; }
+  }
+  if (target) {
+    const dx = target.x - zombie.x, dy = target.y - zombie.y;
+    const dist = Math.max(1, Math.hypot(dx, dy));
+    const step = Math.min(ZOMBIE_SPEED * 0.2, dist);
+    zombie.tx = zombie.x;
+    zombie.ty = zombie.y;
+    zombie.x += (dx / dist) * step;
+    zombie.y += (dy / dist) * step;
+    zombie.x = Math.max(20, Math.min(WORLD_W - 20, zombie.x));
+    zombie.y = Math.max(20, Math.min(WORLD_H - 20, zombie.y));
+    if (dist < 26 && Date.now() - (zombie.biteAt || 0) > 5000) {
+      bitePlayer(target.username, target).catch((err) => console.error("bitePlayer:", err.message));
+    }
+  }
+  io.emit("zombieUpdate", { zombie: { x: Math.round(zombie.x), y: Math.round(zombie.y) } });
+}, 200);
 
 // ===== Anti-Spam: 8x gleiche Nachricht -> 2 Min. Chat- + Voice-Sperre =====
 const tempBans = new Map(); // username -> Ablauf (ms)
@@ -478,6 +759,7 @@ function kickUserFromVoice(username) {
 
 function publicUser(doc, username) {
   const u = doc || {};
+  const prog = progressionPayload(u.xp || 0, username);
   return {
     username,
     color: u.color || null,
@@ -485,12 +767,18 @@ function publicUser(doc, username) {
     isAdmin: username === "Divo",
     banned: u.isBanned === true,
     tempBanned: (tempBans.get(username) || 0) > Date.now(),
+    zombie: u.bitten === true,
+    xp: prog.xp,
+    level: prog.level,
+    rankId: prog.rankId,
+    rankName: prog.rankName,
+    rankColor: prog.rankColor,
   };
 }
 
 async function broadcastUserList() {
   try {
-    const allUsers = await User.find({}, "username color avatar isBanned").lean();
+    const allUsers = await User.find({}, "username color avatar isBanned xp").lean();
 
     const onlineSet = new Set(sessions.values());
     const onlineArray = Array.from(onlineSet).map((u) =>
@@ -548,7 +836,7 @@ async function voiceMembers(roomId) {
   try {
     profiles = await User.find(
       { username: { $in: names } },
-      "username color avatar isBanned",
+      "username color avatar isBanned xp",
     ).lean();
   } catch (err) {
     console.error("Fehler beim Laden der Voice-Profile:", err.message);
@@ -556,6 +844,7 @@ async function voiceMembers(roomId) {
   return memberIds.map((socketId, i) => {
     const username = names[i];
     const p = profiles.find((x) => x.username === username);
+    const prog = progressionPayload(p?.xp || 0, username);
     return {
       socketId,
       username,
@@ -564,6 +853,11 @@ async function voiceMembers(roomId) {
       isAdmin: username === "Divo",
       banned: p?.isBanned === true,
       tempBanned: (tempBans.get(username) || 0) > Date.now(),
+      xp: prog.xp,
+      level: prog.level,
+      rankId: prog.rankId,
+      rankName: prog.rankName,
+      rankColor: prog.rankColor,
     };
   });
 }
@@ -578,8 +872,8 @@ async function broadcastVoicePresence(roomId) {
 
 function leaveVoiceRoom(socket) {
   const roomId = socket.data.voiceRoomId;
-  // Voice Leave beendet auch die World-Präsenz (Presence hängt am Voice).
-  leaveWorld(socket);
+  // WICHTIG: World-Präsenz ist NICHT mehr an Voice gekoppelt — man kann mit
+  // Öffentlich-Voice in der Welt sein oder ohne Voice herumlaufen.
   if (!roomId || !voiceRoomsUsers.has(roomId)) return;
 
   const members = voiceRoomsUsers.get(roomId);
@@ -785,6 +1079,16 @@ io.on("connection", (socket) => {
     emitEconomy(socket, username);
 
     try {
+      // Fortschritt (XP/Level/Rang) direkt beim Login mitschicken
+      const progDoc = await User.findOne({ username }, "xp hunger").lean();
+      const prog = progressionPayload(progDoc?.xp || 0, username);
+      socket.data.prog = prog;
+      socket.emit("xpUpdate", prog);
+    } catch (err) {
+      console.error("xpUpdate (Login) Fehler:", err.message);
+    }
+
+    try {
       const chatHistory = await Message.find().sort({ _id: -1 }).limit(100);
       const histNames = [...new Set(chatHistory.map((m) => m.username))];
       let bannedSet = new Set();
@@ -939,10 +1243,11 @@ io.on("connection", (socket) => {
   // ===== PROFILE =====
   socket.on("getProfile", async ({ username }) => {
     try {
-      const user = await User.findOne({ username }, "username bio color avatar isBanned");
+      const user = await User.findOne({ username }, "username bio color avatar isBanned xp");
       if (!user)
         return socket.emit("profileData", { ok: false, message: "Profil nicht gefunden." });
       const me = sessions.get(socket.id);
+      const prog = progressionPayload(user.xp || 0, user.username);
       socket.emit("profileData", {
         ok: true,
         username: user.username,
@@ -953,6 +1258,13 @@ io.on("connection", (socket) => {
         isAdmin: user.username === "Divo",
         banned: user.isBanned === true,
         tempBanned: (tempBans.get(user.username) || 0) > Date.now(),
+        xp: prog.xp,
+        level: prog.level,
+        rankId: prog.rankId,
+        rankName: prog.rankName,
+        rankColor: prog.rankColor,
+        nextLevelXp: prog.nextLevelXp,
+        nextRank: prog.nextRank,
       });
     } catch (err) {
       console.error("getProfile Fehler:", err.message);
@@ -1022,7 +1334,41 @@ io.on("connection", (socket) => {
     }
   });
 
-  // ===== JOBS: genau ein Lieferjob-Loop, vollständig serverseitig validiert =====
+  // ===== JOBS: ein aktiver Job je User, Rang-Gates, serverseitig validiert =====
+  function jobPublicView(job, prog) {
+    const locked = prog.level < RANKS[job.minRank].minLevel;
+    const needsBuildingBlocked = job.needsBuilding && cityStatusCache.get(job.needsBuilding) !== "completed";
+    return {
+      id: job.id,
+      name: job.name,
+      desc: job.desc,
+      reward: job.reward,
+      xp: job.xp,
+      minRankName: RANKS[job.minRank].name,
+      minRankColor: RANKS[job.minRank].color,
+      minLevel: RANKS[job.minRank].minLevel,
+      locked,
+      needsBuildingBlocked: Boolean(needsBuildingBlocked),
+      needsBuildingName: job.needsBuilding === "cafe" ? "Café" : job.needsBuilding,
+    };
+  }
+
+  socket.on("jobList", async () => {
+    const username = sessions.get(socket.id);
+    if (!username) return;
+    try {
+      const doc = await User.findOne({ username }, "xp").lean();
+      const prog = progressionPayload(doc?.xp || 0, username);
+      socket.emit("jobListData", {
+        jobs: JOBS.map((j) => jobPublicView(j, prog)),
+        activeJob: activeJobs.get(username) || null,
+        prog,
+      });
+    } catch (err) {
+      console.error("jobList Fehler:", err.message);
+    }
+  });
+
   socket.on("jobState", async () => {
     const username = sessions.get(socket.id);
     if (!username) return;
@@ -1033,25 +1379,40 @@ io.on("connection", (socket) => {
     const username = sessions.get(socket.id);
     if (!username) return socket.emit("jobResult", { ok: false, message: "Nicht eingeloggt." });
     try {
-      if (jobId !== JOB_DELIVERY.id)
-        return socket.emit("jobResult", { ok: false, message: "Unbekannter Job." });
       if (activeJobs.has(username))
         return socket.emit("jobResult", { ok: false, message: "Du hast bereits einen aktiven Auftrag." });
-      const user = await User.findOne({ username }, "_id").lean();
-      if (!user) return socket.emit("jobResult", { ok: false, message: "User nicht gefunden." });
-      const spot = DROP_SPOTS[Math.floor(Math.random() * DROP_SPOTS.length)];
+      const jobDef = JOBS.find((j) => j.id === jobId);
+      if (!jobDef) return socket.emit("jobResult", { ok: false, message: "Unbekannter Job." });
+      const doc = await User.findOne({ username }, "xp").lean();
+      if (!doc) return socket.emit("jobResult", { ok: false, message: "User nicht gefunden." });
+      const prog = progressionPayload(doc.xp || 0, username);
+      if (prog.level < RANKS[jobDef.minRank].minLevel)
+        return socket.emit("jobResult", { ok: false, message: `${jobDef.name} braucht Rang ${RANKS[jobDef.minRank].name}.` });
+      if (jobDef.needsBuilding && cityStatusCache.get(jobDef.needsBuilding) !== "completed")
+        return socket.emit("jobResult", { ok: false, message: `${jobDef.name} ist erst verfügbar, wenn das Gebäude steht.` });
+      const spotIds = jobDef.spots.filter((id) => {
+        const s = JOB_SPOTS[id];
+        return s && (!jobDef.needsBuilding || s.zone !== jobDef.needsBuilding || cityStatusCache.get(jobDef.needsBuilding) === "completed");
+      });
+      const usable = spotIds.length ? spotIds : jobDef.spots;
+      const spotId = usable[Math.floor(Math.random() * usable.length)];
+      const spot = JOB_SPOTS[spotId];
       const job = {
-        jobId: JOB_DELIVERY.id,
-        name: JOB_DELIVERY.name,
-        targetId: spot.id,
-        targetRoom: spot.room,
-        targetZone: spot.zone,
-        targetFloor: spot.floor,
-        targetLabel: spot.label,
+        jobId: jobDef.id,
+        name: jobDef.name,
+        spotId,
+        room: spot.room,
+        zone: spot.zone,
         targetX: spot.x,
         targetY: spot.y,
-        reward: JOB_DELIVERY.reward,
+        targetLabel: spot.label,
+        reward: jobDef.reward,
+        xp: jobDef.xp,
+        // Paketbote liefert 3 Pakete für die volle Belohnung, alle anderen 1 Ziel
+        need: jobDef.id === "delivery" ? 3 : 1,
+        done: 0,
         startedAt: Date.now(),
+        legStartedAt: Date.now(),
       };
       activeJobs.set(username, job);
       socket.emit("jobResult", { ok: true, message: "Auftrag angenommen!" });
@@ -1062,15 +1423,24 @@ io.on("connection", (socket) => {
     }
   });
 
+  socket.on("jobAbandon", async () => {
+    const username = sessions.get(socket.id);
+    if (!username) return;
+    if (activeJobs.delete(username)) {
+      socket.emit("jobUpdate", { job: null });
+      socket.emit("jobResult", { ok: true, message: "Auftrag abgebrochen." });
+    }
+  });
+
   socket.on("jobComplete", async () => {
     const username = sessions.get(socket.id);
     if (!username) return socket.emit("jobResult", { ok: false, message: "Nicht eingeloggt." });
     try {
       const job = activeJobs.get(username);
       if (!job) return socket.emit("jobResult", { ok: false, message: "Kein aktiver Auftrag." });
-      if (Date.now() - job.startedAt < JOB_DELIVERY.minSeconds * 1000)
+      if (Date.now() - job.legStartedAt < 4000)
         return socket.emit("jobResult", { ok: false, message: "Das ging zu schnell – Auftrag abgelehnt." });
-      const spot = DROP_SPOTS.find((s) => s.id === job.targetId);
+      const spot = JOB_SPOTS[job.spotId];
       if (!spot) {
         activeJobs.delete(username);
         return socket.emit("jobResult", { ok: false, message: "Auftrag ungültig." });
@@ -1080,14 +1450,55 @@ io.on("connection", (socket) => {
       const dx = presence.x - spot.x, dy = presence.y - spot.y;
       if (presence.zone !== spot.zone || presence.room !== spot.room || dx * dx + dy * dy > 160 * 160)
         return socket.emit("jobResult", { ok: false, message: `Du musst am Ziel sein (${spot.label}).` });
+      job.done += 1;
+      const jobDef = JOBS.find((j) => j.id === job.jobId);
+      if (job.done < (job.need || 1)) {
+        // Nächstes Ziel aus derselben Job-Liste (Meilenstein, Auszahlung am Ende)
+        const pool = jobDef ? jobDef.spots.filter((id) => JOB_SPOTS[id]) : [];
+        const nextId = pool.length ? pool[Math.floor(Math.random() * pool.length)] : job.spotId;
+        const next = JOB_SPOTS[nextId];
+        job.spotId = nextId;
+        job.room = next.room;
+        job.zone = next.zone;
+        job.targetX = next.x;
+        job.targetY = next.y;
+        job.targetLabel = next.label;
+        job.legStartedAt = Date.now();
+        socket.emit("jobResult", { ok: true, message: `Paket ${job.done}/${job.need} abgegeben — weiter geht's!` });
+        socket.emit("jobUpdate", { job });
+        return;
+      }
       activeJobs.delete(username); // genau einmal auszahlen
-      await earnCoins(username, job.reward, `job:${job.targetId}`);
-      socket.emit("jobResult", { ok: true, message: `Auftrag erledigt! +${job.reward} 🪙` });
-      socket.emit("jobUpdate", { job: null, completed: { reward: job.reward } });
+      await earnCoins(username, job.reward, `job:${job.jobId}:${job.spotId}`);
+      const prog = await awardXp(username, job.xp);
+      socket.emit("jobResult", { ok: true, message: `Auftrag erledigt! +${job.reward} 🪙 +${job.xp} XP` });
+      socket.emit("jobUpdate", { job: null, completed: { reward: job.reward, xp: job.xp, leveledUp: Boolean(prog?.leveledUp) } });
       await emitEconomy(socket, username);
     } catch (err) {
       console.error("jobComplete Fehler:", err.message);
       socket.emit("jobResult", { ok: false, message: "Fehler beim Abschließen." });
+    }
+  });
+
+  // ===== LEADERBOARD: Top 10 nach XP =====
+  socket.on("getLeaderboard", async () => {
+    try {
+      const top = await User.find({}, "username xp color avatar isBanned")
+        .sort({ xp: -1, coins: -1 })
+        .limit(10)
+        .lean();
+      socket.emit("leaderboardData", {
+        list: top.map((u) => ({
+          username: u.username,
+          color: u.color || null,
+          avatar: u.avatar || null,
+          banned: u.isBanned === true,
+          ...progressionPayload(u.xp || 0, u.username),
+        })),
+      });
+    } catch (err) {
+      console.error("getLeaderboard Fehler:", err.message);
+      socket.emit("leaderboardData", { list: [] });
     }
   });
 
@@ -1128,7 +1539,7 @@ io.on("connection", (socket) => {
       if (updated && updated.total >= project.cost && updated.status !== "completed") {
         await CityState.updateOne({ projectId }, { $set: { status: "completed" } });
         cityStatusCache.set(projectId, "completed");
-        io.emit("buildingUpdate", { building: { id: project.id, ...BUILDINGS[project.id] } });
+        io.emit("buildingUpdate", { building: { id: project.id } });
       }
       await broadcastCity();
     } catch (err) {
@@ -1137,11 +1548,140 @@ io.on("connection", (socket) => {
     }
   });
 
-  // ===== ADMIN ECONOMY (nur Divo, server-autoritativ) =====
+  // ===== HUNGER: Essen aus dem Inventar =====
+  socket.on("eatItem", async ({ itemId }) => {
+    const username = sessions.get(socket.id);
+    if (!username) return socket.emit("hungerResult", { ok: false, message: "Nicht eingeloggt." });
+    const restore = EDIBLE[itemId];
+    if (!restore) return socket.emit("hungerResult", { ok: false, message: "Das kann man nicht essen." });
+    try {
+      const user = await User.findOne({ username }, "inventory hunger hungerUpdatedAt bitten");
+      if (!user) return socket.emit("hungerResult", { ok: false, message: "User nicht gefunden." });
+      const line = (user.inventory || []).find((l) => l.id === itemId);
+      if (!line || (line.qty || 0) < 1) return socket.emit("hungerResult", { ok: false, message: "Nichts davon im Inventar." });
+      line.qty -= 1;
+      if (line.qty <= 0) user.inventory = user.inventory.filter((l) => l.id !== itemId);
+      const nv = Math.min(100, decayedHunger(user) + restore);
+      user.hunger = nv;
+      user.hungerUpdatedAt = new Date();
+      const wasBitten = user.bitten === true;
+      if (user.bitten && nv >= 50) user.bitten = false;
+      await user.save();
+      hungerCache.set(username, { v: nv, at: Date.now() });
+      socket.emit("hungerResult", { ok: true, message: `Mmh! +${restore} Hunger gegessen.` });
+      socket.emit("hungerUpdate", { hunger: Math.round(nv) });
+      await emitEconomy(socket, username);
+      if (wasBitten && !user.bitten) {
+        for (const rec of worldUsers.values()) {
+          if (rec.username === username) rec.zombie = false;
+        }
+        broadcastWorld();
+        systemChat(`💚 ${username} hat sich vom Zombie-Biss erholt!`);
+      }
+    } catch (err) {
+      console.error("eatItem Fehler:", err.message);
+      socket.emit("hungerResult", { ok: false, message: "Fehler beim Essen." });
+    }
+  });
+
+  // ===== STROM: Kasten im Park reparieren (nur während Blackout) =====
+  socket.on("powerFix", async () => {
+    const username = sessions.get(socket.id);
+    if (!username) return;
+    if (!blackout.active) return socket.emit("worldError", "Der Strom läuft bereits wieder.");
+    const presence = worldUsers.get(socket.id);
+    if (!presence || presence.zone !== "city") return socket.emit("worldError", "Du musst dafür draußen am Stromkasten im Park stehen.");
+    const dx = presence.x - POWER_BOX.x, dy = presence.y - POWER_BOX.y;
+    if (dx * dx + dy * dy > 120 * 120) return socket.emit("worldError", "Geh näher an den Stromkasten heran.");
+    endBlackout(username);
+    try {
+      await earnCoins(username, 30, "powerfix");
+      await awardXp(username, 25);
+      for (const [sid, uname] of sessions) {
+        if (uname !== username) continue;
+        const s = io.sockets.sockets.get(sid);
+        if (s) emitEconomy(s, username);
+      }
+    } catch (err) {
+      console.error("powerFix Fehler:", err.message);
+    }
+    systemChat(`⚡ ${username} hat den Strom wieder eingeschaltet! (+30 🪙 +25 XP)`, "#ffd166");
+  });
+
+  // ===== BODEN-ITEMS: ablegen + aufheben =====
+  socket.on("itemDrop", async ({ itemId, qty }) => {
+    const username = sessions.get(socket.id);
+    if (!username) return;
+    const n = Math.floor(Number(qty));
+    if (!ITEM_CATALOG[itemId] || !Number.isInteger(n) || n < 1 || n > 99) return socket.emit("worldError", "Das kann man nicht ablegen.");
+    const presence = worldUsers.get(socket.id);
+    if (!presence) return socket.emit("worldError", "Du bist nicht in der Welt.");
+    try {
+      await removeInventory(username, itemId, n);
+      const id = crypto.randomBytes(6).toString("hex");
+      groundDrops.set(id, {
+        id, itemId, qty: n,
+        x: Math.round(presence.x), y: Math.round(presence.y),
+        zone: presence.zone, room: presence.room,
+        by: username, at: Date.now(),
+      });
+      broadcastGround();
+      await emitEconomy(socket, username);
+    } catch (err) {
+      socket.emit("worldError", "Ablegen fehlgeschlagen — hast du genug davon?");
+    }
+  });
+
+  socket.on("itemPickup", async ({ dropId }) => {
+    const username = sessions.get(socket.id);
+    if (!username) return;
+    const d = groundDrops.get(dropId);
+    if (!d) return;
+    const presence = worldUsers.get(socket.id);
+    if (!presence || presence.zone !== d.zone || Math.hypot(presence.x - d.x, presence.y - d.y) > 70) {
+      return socket.emit("worldError", "Du bist zu weit weg vom Gegenstand.");
+    }
+    groundDrops.delete(dropId);
+    try {
+      await addInventory(username, d.itemId, d.qty);
+      broadcastGround();
+      await emitEconomy(socket, username);
+    } catch (err) {
+      console.error("itemPickup Fehler:", err.message);
+    }
+  });
+
+  // ===== ADMIN: Account löschen (nur Divo) =====
+  socket.on("adminDeleteUser", async ({ username }) => {
+    const caller = sessions.get(socket.id);
+    if (caller !== "Divo") return socket.emit("adminActionResult", { ok: false, message: "Kein Admin." });
+    if (!username || typeof username !== "string" || username === "Divo") {
+      return socket.emit("adminActionResult", { ok: false, message: "Dieser Account kann nicht gelöscht werden." });
+    }
+    try {
+      const res = await User.deleteOne({ username });
+      if (!res.deletedCount) return socket.emit("adminActionResult", { ok: false, message: "User nicht gefunden." });
+      await Message.deleteMany({ username });
+      for (const [sid, uname] of [...sessions]) {
+        if (uname !== username) continue;
+        const s = io.sockets.sockets.get(sid);
+        sessions.delete(sid);
+        if (s) { leaveVoiceRoom(s); leaveWorld(s); s.disconnect(true); }
+      }
+      hungerCache.delete(username);
+      broadcastUserList();
+      socket.emit("adminActionResult", { ok: true, message: `Account "${username}" gelöscht.` });
+    } catch (err) {
+      console.error("adminDeleteUser Fehler:", err.message);
+      socket.emit("adminActionResult", { ok: false, message: "Fehler beim Löschen." });
+    }
+  });
+
+  // ===== ADMIN ECONOMY/XP (nur Divo, server-autoritativ) =====
   socket.on("adminEconomy", async ({ target, action, amount }) => {
     const caller = sessions.get(socket.id);
     if (caller !== "Divo") return socket.emit("adminEconomyResult", { ok: false, message: "Kein Admin." });
-    if (!target || !["set", "add", "remove"].includes(action))
+    if (!target || !["set", "add", "remove", "setXp", "addXp", "removeXp"].includes(action))
       return socket.emit("adminEconomyResult", { ok: false, message: "Ungültige Aktion." });
     if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount < 0 || amount > 1000000)
       return socket.emit("adminEconomyResult", { ok: false, message: "Ungültiger Betrag (0–1000000)." });
@@ -1149,6 +1689,7 @@ io.on("connection", (socket) => {
       const user = await User.findOne({ username: target });
       if (!user) return socket.emit("adminEconomyResult", { ok: false, message: "Spieler nicht gefunden." });
       let newBalance;
+      let prog = null;
       if (action === "set") {
         if (amount < 0) return socket.emit("adminEconomyResult", { ok: false, message: "Negativer Stand nicht erlaubt." });
         user.coins = amount;
@@ -1160,13 +1701,27 @@ io.on("connection", (socket) => {
         const res = await spendCoins(target, amount, `admin:remove:${caller}`);
         if (!res.ok) return socket.emit("adminEconomyResult", { ok: false, message: res.message });
         newBalance = res.balance;
+      } else if (action === "setXp") {
+        prog = await setXp(target, amount);
+        newBalance = prog ? prog.xp : null;
+      } else if (action === "addXp") {
+        prog = await awardXp(target, amount);
+        newBalance = prog ? prog.xp : null;
+      } else if (action === "removeXp") {
+        prog = await awardXp(target, -amount);
+        newBalance = prog ? prog.xp : null;
       }
-      socket.emit("adminEconomyResult", { ok: true, message: `${target}: ${newBalance} 🪙`, balance: newBalance });
+      socket.emit("adminEconomyResult", { ok: true, message: `${target}: ${newBalance}${action.toLowerCase().includes("xp") ? " XP" : " 🪙"}`, balance: newBalance });
       // Betroffenen live aktualisieren, falls online
       for (const [sid, uname] of sessions) {
-        if (uname === target) {
-          const s = io.sockets.sockets.get(sid);
-          if (s) emitEconomy(s, target);
+        if (uname !== target) continue;
+        const s = io.sockets.sockets.get(sid);
+        if (!s) continue;
+        if (prog) {
+          s.data.prog = prog;
+          s.emit("xpUpdate", prog);
+        } else {
+          emitEconomy(s, target);
         }
       }
     } catch (err) {
@@ -1349,8 +1904,13 @@ io.on("connection", (socket) => {
 
   // ===== VOICE SIGNALING (WebRTC) =====
   socket.on("getVoiceRooms", async () => {
-    const rooms = await VoiceRoom.find().sort({ isDefault: -1, createdAt: 1 }).lean();
-    socket.emit("voiceRoomsList", rooms);
+    try {
+      const rooms = await VoiceRoom.find().sort({ isDefault: -1, createdAt: 1 }).lean();
+      socket.emit("voiceRoomsList", rooms);
+    } catch (err) {
+      console.error("getVoiceRooms Fehler:", err.message);
+      socket.emit("voiceRoomsList", []);
+    }
   });
 
   socket.on("joinVoiceRoom", async ({ roomId }) => {
@@ -1426,42 +1986,46 @@ io.on("connection", (socket) => {
     if (!isWorldAllowed(username)) {
       return socket.emit("worldError", "Welt ist noch nicht freigeschaltet — Coming Soon! Voice Chat ist verfügbar.");
     }
-    // Server-autoritativ: nur mit aktivem Voice-Kontext gibt es World-Präsenz.
-    if (!socket.data.voiceRoomId) {
-      return socket.emit(
-        "worldError",
-        "Tritt erst dem Voice-Chat bei (V oder Ausgangstür), um in der Welt zu erscheinen.",
-      );
-    }
-    let avatar = null, color = null, banned = false;
-    let spawn = { x: 1280, y: 1740, zone: "villa", floor: 0, room: "lounge" };
+    // World-Präsenz ist unabhängig vom Voice-Modus (Welt-Voice ODER Öffentlich
+    // ODER stumm zusehen) — jeder eingeloggte User erscheint in der Stadt.
+    let avatar = null, color = null, banned = false, xp = 0, bitten = false;
+    const SAFE_SPAWN = { x: 820, y: 610, zone: "city", floor: 0, room: "city" };
+    let spawn = { ...SAFE_SPAWN };
     try {
-      const doc = await User.findOne({ username }, "avatar color isBanned lastWorldPos").lean();
+      const doc = await User.findOne({ username }, "avatar color isBanned lastWorldPos xp bitten hunger hungerUpdatedAt").lean();
       if (doc) {
         avatar = doc.avatar || null;
         color = doc.color || null;
         banned = doc.isBanned === true;
+        xp = doc.xp || 0;
+        bitten = doc.bitten === true;
+        if (!hungerCache.has(username)) {
+          hungerCache.set(username, { v: decayedHunger(doc), at: Date.now() });
+          emitHunger(username);
+        } else {
+          emitHunger(username);
+        }
+        if (banned) return socket.emit("worldError", "Du wurdest gebannt und kannst die Welt nicht betreten.");
         const p = doc.lastWorldPos;
-        if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
-          // Migration: alte 960x600 Positionen → neue Welt skaliert + clamped
-          const isOld = p.x < 960 && p.y < 600 && !p.zone;
-          const nx = isOld ? p.x + 700 : p.x;
-          const ny = isOld ? p.y + 1100 : p.y;
+        // Nur Positionen innerhalb der aktuellen Welt übernehmen, sonst Safe Spawn.
+        // (Alte Welt-Koordinaten sind nach dem Rebuild ungültig.)
+        if (p && Number.isFinite(p.x) && Number.isFinite(p.y)
+          && p.x >= 0 && p.x <= WORLD_W && p.y >= 0 && p.y <= WORLD_H
+          && p.zone && WORLD_ZONES.includes(p.zone)
+          && WORLD_ROOMS.includes(p.room)) {
           spawn = {
-            x: Math.max(20, Math.min(WORLD_W - 20, nx)),
-            y: Math.max(20, Math.min(WORLD_H - 20, ny)),
-            zone: (p.zone && WORLD_ZONES.includes(p.zone)) ? p.zone : (isOld ? "villa" : "villa"),
+            x: p.x,
+            y: p.y,
+            zone: p.zone,
             floor: Number.isFinite(p.floor) ? p.floor : 0,
-            room: p.room || "lounge",
+            room: p.room,
           };
-          // Fallback wenn in Solid: sicheren Spawn nehmen
-          if (spawn.x < 100) spawn.x = 1280;
-          if (spawn.y < 100) spawn.y = 1740;
         }
       }
     } catch (err) {
       console.error("worldJoin Fehler:", err.message);
     }
+    const prog = progressionPayload(xp, username);
     worldUsers.set(socket.id, {
       username,
       x: spawn.x,
@@ -1474,12 +2038,17 @@ io.on("connection", (socket) => {
       color,
       banned,
       tempBanned: (tempBans.get(username) || 0) > Date.now(),
+      zombie: bitten,
+      level: prog.level,
+      rankName: prog.rankName,
+      rankColor: prog.rankColor,
       updatedAt: Date.now(),
     });
     socket.emit("worldJoined", { x: spawn.x, y: spawn.y, zone: spawn.zone, floor: spawn.floor, room: spawn.room });
-    // NPC Snapshot + Door States für neuen Client
-    socket.emit("npcUpdate", NPCS_SERVER.filter((n) => n.id !== "npc_cafe" || n.state !== "hidden"));
-    socket.emit("doorStates", Object.fromEntries(doorStates));
+    socket.emit("cityInfo");
+    socket.emit("blackoutUpdate", { active: blackout.active });
+    socket.emit("zombieUpdate", { zombie: zombie ? { x: zombie.x, y: zombie.y } : null });
+    socket.emit("groundUpdate", { drops: groundPayload() });
     broadcastWorld();
   });
 
@@ -1494,25 +2063,11 @@ io.on("connection", (socket) => {
     u.y = Math.max(0, Math.min(WORLD_H, y));
     if (WORLD_ROOMS.includes(room)) u.room = room;
     if (zone && WORLD_ZONES.includes(zone)) u.zone = zone;
-    if (Number.isFinite(floor) && floor >= 0 && floor <= 2) u.floor = floor;
-    u.seat = typeof seat === "string" && seat.length < 16 ? seat : null;
+    if (Number.isFinite(floor) && floor >= 0 && floor <= 1) u.floor = floor;
+    u.seat = typeof seat === "string" && seat.length < 24 ? seat : null;
     u.tempBanned = (tempBans.get(u.username) || 0) > Date.now();
     u.updatedAt = Date.now();
     broadcastWorldThrottled();
-  });
-
-  socket.on("doorUpdate", ({ doorId, state }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    if (!isWorldAllowed(username)) return;
-    if (!doorStates.has(doorId)) return;
-    if (!["open", "closed"].includes(state)) return;
-    const u = worldUsers.get(socket.id);
-    if (!u) return;
-    // Distanz-Check (50px) + Zone/Floor
-    // Für Test: einfache Distanz, echte Door-Position aus WORLD_DOORS wäre ideal, hier generisch
-    doorStates.set(doorId, state);
-    io.emit("doorStates", Object.fromEntries(doorStates));
   });
 
   socket.on("worldLeave", () => leaveWorld(socket));
@@ -1549,11 +2104,20 @@ io.on("connection", (socket) => {
       sessions.delete(socket.id);
       socket.broadcast.emit("userLeft", username);
       broadcastUserList();
+      // Hunger sichern, wenn der letzte Socket des Users weg ist
+      const stillOnline = [...sessions.values()].includes(username);
+      const c = hungerCache.get(username);
+      if (!stillOnline && c) {
+        User.updateOne({ username }, { $set: { hunger: c.v, hungerUpdatedAt: new Date() } })
+          .catch((err) => console.error("hungerPersist Fehler:", err.message));
+        hungerCache.delete(username);
+      }
     }
   });
 });
 
 // ===== Serverstart =====
 
-const PORT = process.env.PORT || 3000;
+// Port: 1. Kommandozeilen-Argument (node server.js 3001), 2. ENV PORT, 3. Default 3000
+const PORT = Number(process.argv[2]) || Number(process.env.PORT) || 3000;
 server.listen(PORT, "0.0.0.0", () => console.log(`Server läuft auf Port ${PORT}`));

@@ -1089,3 +1089,152 @@ button { font-family: var(--font-body); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ===== HUD-Pills: Coins + Rang (Header) ===== */
+.pill {
+  padding: 8px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 209, 102, 0.45);
+  background: rgba(255, 209, 102, 0.08);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, background 0.15s ease, box-shadow 0.2s ease;
+}
+.pill:hover { background: rgba(255, 209, 102, 0.16); transform: translateY(-1px); }
+.pill:active { transform: scale(0.96); }
+#rankPill { border-color: rgba(255, 255, 255, 0.3); background: rgba(255, 255, 255, 0.06); }
+#rankPill:hover { background: rgba(255, 255, 255, 0.12); }
+.coin-flash { animation: coin-pop 0.7s ease; }
+@keyframes coin-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.16); box-shadow: 0 0 16px rgba(255, 209, 102, 0.55); }
+  100% { transform: scale(1); }
+}
+
+/* ===== Welt: Voice-Modus-Button ===== */
+.world-voice-btn {
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(121, 220, 232, 0.55);
+  background: rgba(121, 220, 232, 0.12);
+  color: #d8f6fa;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform 0.15s ease, background 0.15s ease;
+}
+.world-voice-btn:hover { background: rgba(121, 220, 232, 0.2); transform: translateY(-1px); }
+.world-voice-btn:active { transform: scale(0.96); }
+.world-voice-btn.is-off {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: transparent;
+  color: var(--muted, rgba(255, 255, 255, 0.7));
+}
+
+/* ===== Metall-Rang-Badges (Lobby, Voice, Profil) ===== */
+.rank-badge--metal {
+  color: #ffd166;
+  border-color: rgba(255, 209, 102, 0.55);
+  background: rgba(255, 209, 102, 0.1);
+  text-transform: none;
+  letter-spacing: 0.02em;
+  font-size: 0.62rem;
+}
+
+/* ===== Job-Terminal ===== */
+.job-prog { color: var(--muted, rgba(255,255,255,.7)); font-size: 0.85rem; margin: 2px 0 8px; }
+.job-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border: 1px solid var(--card-border, rgba(255,255,255,.12));
+  border-radius: var(--radius-md, 12px);
+  padding: 10px 12px;
+  margin-top: 10px;
+}
+.job-row strong { min-width: 90px; }
+.job-row span { flex: 1; font-size: 0.85rem; color: var(--muted, rgba(255,255,255,.72)); }
+.job-row .job-reward { flex: 0 0 auto; color: #ffd166; font-weight: 700; white-space: nowrap; }
+.job-row button { width: auto; margin: 0; padding: 7px 14px; font-size: 0.8rem; }
+.job-row--active { border-color: rgba(255, 209, 102, 0.5); background: rgba(255, 209, 102, 0.06); }
+.job-row--active strong { color: #ffd166; }
+.job-row--active button { border-color: rgba(255, 93, 108, 0.5); color: #ffc9ce; }
+.job-row.is-locked { opacity: 0.62; }
+
+/* ===== Rangliste (Rathaus) ===== */
+.leaderboard { display: flex; flex-direction: column; gap: 6px; }
+.leaderboard-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  border: 1px solid var(--card-border, rgba(255,255,255,.12));
+  border-radius: 10px;
+  padding: 7px 12px;
+}
+.leaderboard-row.is-me { border-color: rgba(121, 220, 232, 0.6); background: rgba(121, 220, 232, 0.07); }
+.leaderboard-pos { font-weight: 800; min-width: 26px; color: var(--muted, rgba(255,255,255,.7)); }
+.leaderboard-name { flex: 1; font-weight: 700; }
+.leaderboard-rank { font-size: 0.75rem; font-weight: 700; white-space: nowrap; }
+.leaderboard-xp { font-size: 0.75rem; color: var(--muted, rgba(255,255,255,.7)); white-space: nowrap; }
+
+/* ===== Profil: XP/Fortschritt ===== */
+.profile-prog { margin: 8px 0 4px; }
+.profile-prog-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.profile-prog-row .rank-badge { margin-left: 0; }
+.profile-prog-xp { font-size: 0.8rem; color: var(--muted, rgba(255,255,255,.7)); }
+.prog-bar { height: 9px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); overflow: hidden; margin: 8px 0 4px; }
+.prog-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #79dce8, #b8a9ff); transition: width 0.4s ease; }
+.profile-prog-next { font-size: 0.75rem; color: var(--faint, rgba(255,255,255,.55)); }
+
+/* ===== Hunger-Balken (Welt-HUD) ===== */
+.hunger-bar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px 5px 7px;
+  background: rgba(4, 16, 31, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  pointer-events: none;
+}
+.hunger-icon { font-size: 0.85rem; }
+.hunger-track {
+  width: 110px;
+  height: 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+.hunger-fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #95d5b2, #7dd3fc);
+  transition: width 0.5s ease;
+}
+.hunger-bar.is-low { animation: coin-pop 1s ease infinite; }
+.hunger-bar.is-low .hunger-icon { filter: saturate(1.4); }
+
+/* ===== Taschenlampen-Button (nur bei Stromausfall sichtbar) ===== */
+.flash-btn { border-color: rgba(255, 209, 102, 0.6); background: rgba(255, 209, 102, 0.1); color: #ffe9b0; }
+.flash-btn.is-off { background: transparent; color: var(--muted, rgba(255,255,255,.7)); border-color: rgba(255, 209, 102, 0.35); }
+
+/* ===== Geldbörse: Essen + Ablegen ===== */
+.wallet-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.wallet-actions { display: flex; gap: 6px; }
+.wallet-actions button {
+  width: auto;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 0.78rem;
+}
+.wallet-eat { border-color: rgba(149, 213, 178, 0.5); color: #c9f2d9; }

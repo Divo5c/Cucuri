@@ -4,6 +4,8 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "start:3001": "node server.js 3001",
+    "dev:3001": "nodemon server.js 3001",
     "dev": "nodemon server.js",
     "dev:start": "systemctl --user start cucuri-dev.service",
     "dev:stop": "systemctl --user stop cucuri-dev.service",

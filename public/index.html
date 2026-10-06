@@ -16,6 +16,8 @@
         <button id="viewBtnWorld" type="button">🌍 Welt</button>
       </div>
       <div class="chat-header-actions">
+        <button id="rankPill" class="pill hidden" type="button" title="Dein Rang & Level">🎖 –</button>
+        <button id="coinPill" class="pill hidden" type="button" title="Geldbörse öffnen">🪙 –</button>
         <button id="adminToggle" class="admin-btn hidden">Admin</button>
         <button id="profileBtn" class="admin-btn hidden">Profil</button>
         <button id="jugendwortBtn" class="admin-btn">Jugendwort</button>
@@ -74,6 +76,7 @@
           <span id="profileBannedBadge" class="admin-badge hidden">GEBANNT</span>
         </div>
         <p id="profileBioView" class="profile-bio"></p>
+        <div id="profileProg" class="profile-prog"></div>
         <div id="profileEditFields" class="hidden">
           <h3>Avatar</h3>
           <div id="avatarGrid" class="avatar-grid"></div>
@@ -107,35 +110,52 @@
       <div class="chat-main">
         <div id="messages"></div>
 
-        <!-- 2D-Welt: WASD/Pfeile, Räume, Proximity-Voice, Speech-Bubbles -->
+        <!-- 2D-Welt: Die Stadt — Gebäude, Räume, Proximity-Voice, Jobs & Ränge -->
         <div id="worldView" class="world-view hidden">
           <div class="world-head">
-            <h2>Welt</h2>
+            <h2>Stadt</h2>
             <span id="worldStatus">WASD / Pfeiltasten zum Laufen.</span>
+            <button id="flashBtn" class="world-voice-btn flash-btn hidden" type="button">🔦 Taschenlampe</button>
+            <button id="worldVoiceBtn" class="world-voice-btn" type="button">🎙 Welt-Voice: An</button>
             <button id="worldBackBtn" class="world-back-btn" type="button">Zurück -&gt;</button>
           </div>
           <div id="worldWrap">
             <canvas id="worldCanvas" width="960" height="600"></canvas>
             <div id="worldBubbles"></div>
             <div id="interactPrompt" class="interact-prompt hidden"></div>
+            <div id="hungerBar" class="hunger-bar" title="Hunger — iss etwas aus deiner Geldbörse (R), sonst läufst du langsamer!">
+              <span class="hunger-icon">🍗</span>
+              <div class="hunger-track"><div class="hunger-fill"></div></div>
+            </div>
             <div id="joyZone" class="joy-zone" aria-label="Bewegen">
               <div id="joyKnob" class="joy-knob"></div>
             </div>
             <button id="interactBtn" class="interact-btn" type="button"></button>
-          <div id="jobPanel" class="job-panel hidden"></div>
-          <p class="world-hint">WASD / Pfeile = laufen • E = interagieren • Gleiches Zimmer = reden • Ausgangstür = Voice</p>
+            <div id="jobPanel" class="job-panel hidden"></div>
+          </div>
+          <p class="world-hint">WASD/Pfeile = laufen • E = interagieren • Q = Item ablegen • R = Inventar • V = Voice-Modus • M = stumm • F = Taschenlampe</p>
         </div>
 
-        <!-- Coming Soon für Public User (World noch nicht freigeschaltet) -->
-        <div id="comingSoon" class="coming-soon hidden">
-          <div class="coming-soon-content">
-            <h1>CUCURI</h1>
-            <h2>🌍 WORLD</h2>
-            <p class="coming-soon-title">COMING SOON</p>
-            <p class="coming-soon-text">Wir arbeiten gerade an der Welt.<br>Voice Chat ist bereits verfügbar.<br>Die Welt folgt in einem späteren Update.</p>
-            <button class="coming-soon-btn" onclick="document.getElementById('comingSoon').classList.add('hidden'); document.getElementById('viewBtnChat')?.click(); document.getElementById('voiceMenu')?.classList.remove('closed'); document.getElementById('voicePanelMobile')?.setAttribute('aria-hidden','false');">Zum Voice Chat</button>
-          </div>
-        </div>
+    <!-- Coming Soon für den (deaktivierbaren) Welt-Lock -->
+    <div id="comingSoon" class="coming-soon hidden">
+      <div class="coming-soon-content">
+        <h1>CUCURI</h1>
+        <h2>🌍 WORLD</h2>
+        <p class="coming-soon-title">COMING SOON</p>
+        <p class="coming-soon-text">Wir arbeiten gerade an der Welt.<br>Voice Chat ist bereits verfügbar.<br>Die Welt folgt in einem späteren Update.</p>
+        <button class="coming-soon-btn" onclick="document.getElementById('comingSoon').classList.add('hidden'); document.getElementById('viewBtnChat')?.click(); document.getElementById('voiceMenu')?.classList.remove('closed'); document.getElementById('voicePanelMobile')?.setAttribute('aria-hidden','false');">Zum Voice Chat</button>
+      </div>
+    </div>
+
+    <!-- Voice-Hinweis beim Welt-Eintritt (einmalig, per Checkbox abschaltbar) -->
+    <div id="voiceNotice" class="modal">
+      <div class="modal-content game-modal">
+        <h2>🎙 Voice-Chat in der Stadt</h2>
+        <p class="profile-bio">Du bist automatisch im <strong>Welt-Voice</strong>: Im selben Raum (draußen in der Nähe) hörst du andere — verhalte dich fair. Über „Welt-Voice" oben (oder Taste V) wechselst du jederzeit in den <strong>öffentlichen Voice</strong> (Lobby). Ohne Mikrofon hörst du einfach nur mit.</p>
+        <p><label style="display:flex;align-items:center;gap:8px;font-size:0.9rem;"><input type="checkbox" id="voiceNoticeHide" style="width:18px;height:18px;flex-shrink:0;margin:0;"> Nicht mehr anzeigen</label></p>
+        <p><button id="voiceNoticeOk" class="coming-soon-btn">Verstanden</button></p>
+      </div>
+    </div>
 
     <!-- Geldbörse -->
     <div id="walletModal" class="modal">
@@ -174,15 +194,8 @@
         <p id="cityGoal" class="profile-bio"></p>
         <div id="cityProjects"></div>
         <p id="cityMsg" class="profile-msg"></p>
-      </div>
-    </div>
-
-    <!-- Computer -->
-    <div id="computerModal" class="modal">
-      <div class="modal-content game-modal">
-        <span class="close" id="computerClose">×</span>
-        <h2>Computer</h2>
-        <div id="computerBody"></div>
+        <h3>🏆 Rangliste (Top 10)</h3>
+        <div id="cityLeader" class="leaderboard"></div>
       </div>
     </div>
 
@@ -252,11 +265,25 @@
             <input type="number" id="ecoAmount" placeholder="Betrag" min="0" max="1000000" />
           </div>
           <div class="admin-row">
-            <button id="ecoSetBtn">Setzen</button>
-            <button id="ecoAddBtn">+ Hinzufügen</button>
-            <button id="ecoRemoveBtn">- Abziehen</button>
+            <button id="ecoSetBtn">Coins setzen</button>
+            <button id="ecoAddBtn">+ Coins</button>
+            <button id="ecoRemoveBtn">- Coins</button>
+          </div>
+          <div class="admin-row">
+            <button id="ecoSetXpBtn">XP setzen</button>
+            <button id="ecoAddXpBtn">+ XP</button>
+            <button id="ecoRemoveXpBtn">- XP</button>
           </div>
           <p id="ecoMsg" class="admin-hint"></p>
+        </section>
+
+        <section class="admin-section">
+          <h3>Account löschen</h3>
+          <div class="admin-row">
+            <input type="text" id="delUsername" placeholder="Zu löschender Username" />
+            <button id="delUserBtn" class="danger">Endgültig löschen</button>
+          </div>
+          <p class="admin-hint">Löscht den Account samt Nachrichten und wirft die Person sofort raus. Dein eigener Account ist geschützt.</p>
         </section>
 
         <section class="admin-section">
