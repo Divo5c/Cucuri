@@ -46,6 +46,8 @@ jobs:
             sleep 1
           done
           exit 1
+      - name: Check Chromium scroll geometry and loopback media
+        run: node --test --test-concurrency=1 --test-name-pattern='8E.2 Browsersuche|Chat-Datumstrennung und Bildschirmfreigabe in Chromium|Login, Gastansicht und Voice auf Desktop' test/community.test.js
       - name: Run complete integration and browser suite
         shell: bash
         run: |

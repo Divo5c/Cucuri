@@ -20,6 +20,11 @@ const io = require(clientBundle);
 const testMongo = process.env.CUCURI_TEST_MONGO_URI;
 const password = "Cucuri-Synthetic-Account";
 const testAdminId = new ObjectId();
+// The fake media tests connect browser contexts on one machine without mDNS or a relay.
+const loopbackMediaFlags = [
+  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
+  "--allow-loopback-in-peer-connection", "--disable-features=WebRtcHideLocalIpsWithMdns",
+];
 
 function makeSoundboardFixture(t) {
   const directory = mkdtempSync(path.join(tmpdir(), "cucuri-soundboard-test-"));
@@ -2261,6 +2266,11 @@ test("8E.2 Browsersuche: Filter, Leseposition, ältere Treffer und getrennte Sit
     return [first?.dataset.mid, Math.round(first?.getBoundingClientRect().top - top)];
   }, move);
   const reading = await anchor(true);
+  const assertReadingAnchor = async () => {
+    const [messageId, offset] = await anchor(false);
+    assert.equal(messageId, reading[0]);
+    assert.ok(Math.abs(offset - reading[1]) <= 1, "Browser-Rundung darf den Chat-Anker höchstens um einen Pixel versetzen.");
+  };
   const closedToolbarHeight = await toolbarHeight();
   assert.equal(await visibleFields.count(), 1);
   assert.equal(await quick.isVisible(), true);
@@ -2274,7 +2284,7 @@ test("8E.2 Browsersuche: Filter, Leseposition, ältere Treffer und getrennte Sit
   assert.equal(await searchToggle.isVisible(), true);
   assert.equal(await searchToggle.getAttribute("aria-expanded"), "true");
   assert.equal(await toolbarHeight(), closedToolbarHeight);
-  assert.deepEqual(await anchor(false), reading);
+  await assertReadingAnchor();
   assert.equal(await panel.evaluate((node) => node.getAttribute("aria-modal")), null);
   assert.equal(await page.locator("#messageInput").isEnabled(), true);
   await page.locator("#voiceSidebar").waitFor();
@@ -2308,7 +2318,7 @@ test("8E.2 Browsersuche: Filter, Leseposition, ältere Treffer und getrennte Sit
   await page.keyboard.press("Escape");
   await panel.waitFor({ state: "hidden" });
   assert.equal(await quick.evaluate((node) => document.activeElement === node), true);
-  assert.deepEqual(await anchor(false), reading);
+  await assertReadingAnchor();
   await quick.click();
   assert.equal(await term.evaluate((node) => document.activeElement === node), true);
   await searchToggle.click();
@@ -2490,7 +2500,7 @@ test("Chat-Datumstrennung und Bildschirmfreigabe in Chromium", {
   const origin = await startServer(t, uri, { soundboardFixture: true });
   const browser = await chromium.launch({
     executablePath: process.env.CUCURI_TEST_BROWSER_EXECUTABLE,
-    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--disable-background-timer-throttling"],
+    args: [...loopbackMediaFlags, "--disable-background-timer-throttling"],
   });
   t.after(() => browser.close());
   const pages = await Promise.all([
@@ -3622,7 +3632,7 @@ test("Login, Gastansicht und Voice auf Desktop, Tablet und Mobil", {
   const server = await startServer(t, uri, { guestTicks: true });
   const browser = await chromium.launch({
     executablePath: process.env.CUCURI_TEST_BROWSER_EXECUTABLE,
-    args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"],
+    args: loopbackMediaFlags,
   });
   t.after(() => browser.close());
   const users = mongo.db().collection("users");
