@@ -1,0 +1,15 @@
+/* Cucuri Legal-Seiten — gleiche Tokens wie Hauptseite, Fonts lokal */
+@import url("colors.css");
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 24px 16px 64px;
+  background: linear-gradient(var(--bg0), var(--bg1) 55%, var(--bg0));
+  color: var(--ink); font-family: var(--font-body);
+}
+.legal { max-width: 640px; margin: 0 auto; }
+.legal h1 { font-family: var(--font-serif); font-size: var(--text-heading); }
+.legal h2 { font-size: 1.05rem; color: var(--accent); margin-top: 28px; }
+.legal p, .legal li { font-size: 0.95rem; line-height: 1.6; color: rgba(255, 255, 255, 0.88); }
+.legal a { color: var(--accent); }
+
+.legal a:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; }

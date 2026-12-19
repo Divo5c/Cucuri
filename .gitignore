@@ -1,5 +1,16 @@
 node_modules/
 .env
+.env.*
+!.env.example
+*.pem
+*.key
+*.pfx
+*.p12
+*.bson
+*.tap
+test-results/
+playwright-report/
 tmp/
 *.log
+/docs/schultermine-8c-dezember-2026.v1.json
 .DS_Store

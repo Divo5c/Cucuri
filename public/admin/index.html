@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Admin Center · Cucuri</title>
+  <link rel="icon" href="/favicon.png">
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script src="/session.js" defer></script>
+  <script src="/admin/admin.js" defer></script>
+</head>
+<body>
+  <div class="workspace">
+    <aside class="sidebar">
+      <a class="brand" href="/?access=admin"><span aria-hidden="true">C</span><strong>Cucuri<small>Admin Center</small></strong></a>
+      <nav id="categories" aria-label="Admin-Kategorien"></nav>
+      <div class="side-footer"><a href="/?access=admin">← Zur Community</a></div>
+      <label class="mobile-navigation">Kategorie<select id="mobileCategory"></select></label>
+    </aside>
+    <main>
+      <header class="topbar">
+        <p id="breadcrumb">Verwaltung / Übersicht</p>
+        <div class="header-tools">
+          <span id="connection" class="status">Verbindung wird geprüft</span>
+          <button type="button" id="refresh" class="ghost">Aktualisieren</button>
+        </div>
+      </header>
+      <div id="view" aria-busy="true">
+        <section class="page-heading"><h1>Übersicht</h1><p>Serverdaten werden geladen.</p></section>
+      </div>
+      <p id="notification" class="notification" role="status" hidden></p>
+    </main>
+  </div>
+  <dialog id="actionDialog" aria-labelledby="dialogTitle">
+    <form id="actionForm">
+      <h2 id="dialogTitle"></h2>
+      <div id="actionFields" class="form-layout"></div>
+      <p id="actionError" class="error" role="alert"></p>
+      <div class="buttons"><button type="button" id="cancel" class="ghost">Abbrechen</button><button type="submit" id="submitAction" class="primary">Speichern</button></div>
+    </form>
+  </dialog>
+</body>
+</html>

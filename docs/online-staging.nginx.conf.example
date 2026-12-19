@@ -1,0 +1,42 @@
+# Vorlage im http-Kontext eines isolierten Staging-Proxys.
+# Vor einer Freigabe Host, Zertifikatspfad und autorisierten Identitäts-Gateway ersetzen.
+map $http_upgrade $cucuri_connection_upgrade {
+    default upgrade;
+    '' close;
+}
+
+server {
+    listen 443 ssl;
+    server_name staging.example.invalid;
+    ssl_certificate /etc/cucuri-staging/tls/fullchain.pem;
+    ssl_certificate_key /etc/cucuri-staging/tls/privkey.pem;
+
+    location = /__cucuri_staging_auth {
+        internal;
+        # Der bestehende Gateway prüft seinen eigenen HTTPS-Session-Cookie.
+        # Vertrag: 2xx erlaubt, 401/403 verweigert, Fehler bleiben geschlossen.
+        proxy_pass http://127.0.0.1:41801/check;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header Authorization "";
+        proxy_set_header Cookie $http_cookie;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+    }
+
+    location / {
+        auth_request /__cucuri_staging_auth;
+        # Der Anwendungsport ist nur für den Proxy erreichbar.
+        proxy_pass http://127.0.0.1:3002;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $cucuri_connection_upgrade;
+        # Die App benötigt ihren eigenen Authorization-Header für API-Aufrufe.
+        proxy_set_header Authorization $http_authorization;
+        proxy_read_timeout 75s;
+    }
+}

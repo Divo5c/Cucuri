@@ -1,92 +1,84 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="de">
 <head>
-  <meta charset="UTF-8" />
-  <!-- Zoom deaktiviert, nur scrollen -->
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <link rel="icon" type="image/png" href="/favicon.png">
-  <title>Cucuri – Jugendwort Voting</title>
-  <!-- gleicher Font wie Main-Seite -->
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap">
-  <link rel="stylesheet" href="jw-style.css" />
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <link rel="icon" href="/favicon.png" />
+  <link rel="stylesheet" href="/Jugendwort/jw-style.css" />
+  <script src="/session.js" defer></script>
+  <script src="/Jugendwort/jw-script.js" defer></script>
+  <title>Jugendwort · Cucuri</title>
 </head>
-<body class="jw-body">
-  <div class="jw-bg-grid"></div>
-
-  <header class="jw-header">
-    <div class="jw-logo-title">
-      <span class="jw-logo-pulse">JW</span>
-      <div>
-        <h1 class="jw-title">Cucuri Jugendwort Voting</h1>
-        <p class="jw-subtitle">Insider‑Wörter, direkt aus deinem Chat.</p>
-      </div>
-    </div>
-    <!-- Zurück-Button mit eigener Klasse für Mobile-Layout -->
-    <a href="../index.html" class="jw-btn jw-btn-ghost jw-back-btn">⬅ Zurück zum Chat</a>
+<body>
+  <header class="event-nav">
+    <a class="wordmark" href="/">Cucuri<span aria-hidden="true">.</span></a>
+    <a class="ghost" href="/">← Zurück zum Chat</a>
   </header>
 
-  <main class="jw-main">
-    <section class="jw-section jw-section-intro">
-      <h2 class="jw-section-title">Wie läuft das ab?</h2>
-      <div class="jw-info-grid">
-        <div class="jw-info-card">
-          <h3>1. Wörter checken</h3>
-          <p>Schau dir die Liste mit euren Insider‑Wörtern an.</p>
+  <main class="event-main">
+    <section id="poll-gate" class="result glass poll-gate" aria-labelledby="gate-title">
+      <div class="winner">
+        <p class="eyebrow">Geschützter Bereich</p>
+        <h1 id="gate-title">Jugendwort</h1>
+        <p id="gate-message">Melde dich bei Cucuri an, um die Abstimmung zu öffnen.</p>
+        <a class="glossy" id="poll-login" href="/?next=jugendwort">Bei Cucuri einloggen</a>
+      </div>
+    </section>
+    <section id="poll-hero" class="event-hero" aria-labelledby="event-title" hidden>
+      <div class="hero-copy">
+        <p class="eyebrow" id="poll-school-year"></p>
+        <h1 id="event-title"><span id="poll-lead">Jugendwort</span> <span id="poll-class"></span></h1>
+        <p id="event-intro">Welches Wort hat euer Schuljahr geprägt? Wähle deinen Favoriten.</p>
+      </div>
+      <section id="poll-clock" class="clock-panel glass" aria-labelledby="clock-label">
+        <h2 class="eyebrow" id="clock-label">Die Abstimmung endet in</h2>
+        <div class="countdown" role="timer">
+          <div><strong data-clock="days">–</strong><span>Tage</span></div>
+          <div><strong data-clock="hours">–</strong><span>Stunden</span></div>
+          <div><strong data-clock="minutes">–</strong><span>Minuten</span></div>
+          <div><strong data-clock="seconds">–</strong><span>Sekunden</span></div>
         </div>
-        <div class="jw-info-card">
-          <h3>2. Vote geben</h3>
-          <p>Du kannst immer genau ein Jugendwort wählen und deine Stimme später ändern.</p>
+        <p class="deadline" id="poll-deadline"></p>
+      </section>
+    </section>
+
+    <section id="ballot" class="ballot glass" aria-labelledby="ballot-title" hidden>
+      <div class="section-head">
+        <div>
+          <h2 id="ballot-title">Deine Stimme</h2>
+          <p>Bis zum Schluss kannst du deine Wahl ändern.</p>
         </div>
-        <div class="jw-info-card">
-          <h3>3. Ranking verfolgen</h3>
-          <p>Die Top‑Wörter werden automatisch nach oben sortiert.</p>
+        <span class="privacy">Geheime Abstimmung</span>
+      </div>
+      <form id="ballot-form">
+        <fieldset id="candidate-list" class="candidates" aria-label="Jugendwort auswählen" disabled></fieldset>
+        <div class="ballot-actions">
+          <p id="ballot-status" class="feedback" role="status">Abstimmung wird geladen …</p>
+          <button id="submit-vote" class="glossy" type="submit" disabled hidden>Stimme speichern</button>
         </div>
+      </form>
+    </section>
+
+    <section id="result" class="result glass" aria-labelledby="result-title" hidden>
+      <div id="confetti" class="confetti" aria-hidden="true"></div>
+      <div class="winner">
+        <p id="winner-label" class="eyebrow"></p>
+        <h2 id="result-title"></h2>
+        <p id="winner-detail"></p>
+      </div>
+      <div id="standings" class="standings" hidden>
+        <h3>Endergebnis</h3>
+        <p id="result-total"></p>
+        <ul id="result-list"></ul>
       </div>
     </section>
 
-    <section class="jw-section jw-section-filters">
-      <div class="jw-filters-bar">
-        <input
-          id="jw-search"
-          type="text"
-          class="jw-input"
-          placeholder="Such nach einem Wort oder Begriff..."
-        />
-        <select id="jw-sort" class="jw-select">
-          <option value="votes-desc">Sortierung: Meiste Votes</option>
-          <option value="alpha-asc">Sortierung: A–Z</option>
-          <option value="alpha-desc">Sortierung: Z–A</option>
-          <option value="newest">Sortierung: Neueste zuerst</option>
-        </select>
-      </div>
-    </section>
-
-    <section class="jw-section">
-      <h2 class="jw-section-title">Aktuelle Jugendwörter</h2>
-      <div id="jw-list" class="jw-card-grid"></div>
-      <p id="jw-empty" class="jw-empty-msg jw-hidden">
-        Noch keine Wörter am Start.
-      </p>
-    </section>
-
-    <section class="jw-section jw-section-admin">
-      <div class="jw-admin-header">
-        <h2 class="jw-section-title">Admin‑Bereich</h2>
-        <button id="jw-toggle-admin" class="jw-btn jw-btn-outline jw-hidden">
-          Admin anzeigen
-        </button>
-      </div>
-
-      <div id="jw-admin-panel" class="jw-admin-panel jw-hidden">
-        <!-- Inhalt wird komplett von jw-script.js gebaut (Overview-Tabellen) -->
-      </div>
-    </section>
+    <aside id="future-polls" class="archive" hidden><h2 class="eyebrow">Weitere Abstimmungen</h2><p id="future-links"></p></aside>
+    <aside id="poll-archive" class="archive" aria-labelledby="archive-title" hidden>
+      <h2 class="eyebrow" id="archive-title"></h2>
+      <p><strong id="archive-winner"></strong><span id="archive-detail"></span></p>
+    </aside>
   </main>
-
-  <footer class="jw-footer">
-    <p>Cucuri Jugendwort Voting – von Diraj Voruganti erstellt.</p>
-  </footer>
-
-  <script src="jw-script.js"></script>
+  <footer class="event-footer"><a href="/impressum.html">Impressum</a> · <a href="/datenschutz.html">Datenschutz</a></footer>
 </body>
 </html>

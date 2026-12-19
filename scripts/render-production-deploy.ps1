@@ -1,74 +1,51 @@
-# Cucuri Render-Production-Deploy (nur nach expliziter Freigabe).
-# Verwendung: .\scripts\render-production-deploy.ps1
-# Bricht bei JEDER fehlgeschlagenen Prüfung mit STOPP ab, ohne zu deployen.
-$ErrorActionPreference = "Stop"
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$ServiceId,
+    [Parameter(Mandatory)][string]$CommitSha,
+    [switch]$Execute
+)
 
-function Fail($msg) { Write-Host "STOPP: $msg" -ForegroundColor Red; exit 1 }
-function Require-Key {
-    if ([string]::IsNullOrWhiteSpace($env:RENDER_API_KEY)) { Fail "RENDER_API_KEY ist nicht gesetzt (siehe docs/render-setup.md)" }
-    return $env:RENDER_API_KEY
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/render-release-tools.ps1"
+$plan = New-CucuriDeployPlan -ServiceId $ServiceId -CommitSha $CommitSha
+if (-not $Execute) {
+    [pscustomobject]@{ mode = 'plan'; method = 'POST'; path = $plan.path; body = $plan.body } | ConvertTo-Json -Depth 4
+    return
 }
 
-# 1. Key vorhanden?
-$apiKey = Require-Key
-$headers = @{ Authorization = "Bearer $apiKey"; Accept = "application/json"; "Content-Type" = "application/json" }
+$root = Split-Path -Parent $PSScriptRoot
+$revision = git -C $root rev-parse HEAD 2>$null
+if ($LASTEXITCODE -ne 0 -or $revision -cne $CommitSha) { throw 'Geprüfter SHA ist nicht der ausgecheckte Commit.' }
+$changes = @(git -C $root status --porcelain 2>$null)
+if ($LASTEXITCODE -ne 0 -or $changes.Count) { throw 'Release-Checkout ist nicht sauber.' }
+$remote = git -C $root remote get-url origin 2>$null
+if ($LASTEXITCODE -ne 0 -or ($remote -creplace '\.git$', '') -ine $CucuriRepository) { throw 'GitHub-Remote stimmt nicht überein.' }
+$ref = git -C $root ls-remote --exit-code origin refs/heads/production 2>$null
+if ($LASTEXITCODE -ne 0 -or @($ref).Count -ne 1 -or ($ref -split '\s+')[0] -cne $CommitSha) {
+    throw 'Der freigegebene SHA steht nicht auf dem entfernten Branch production.'
+}
+$service = Invoke-CucuriRender "services/$ServiceId"
+Assert-CucuriRenderService $service $ServiceId
+if ((Read-Host "Zum Deploy genau den freigegebenen SHA eingeben ($CommitSha)") -cne $CommitSha) { throw 'Abgebrochen.' }
+$service = Invoke-CucuriRender "services/$ServiceId"
+Assert-CucuriRenderService $service $ServiceId
 
-# 2. Working Tree sauber?
-$status = git status --short
-if ($status) { Fail ("Working Tree nicht sauber:`n" + ($status -join "`n")) }
-Write-Host "Working Tree: sauber OK"
-
-# 3. Branch main?
-if (((git branch --show-current).Trim()) -ne "main") { Fail "Nicht auf Branch main" }
-Write-Host "Branch: main OK"
-
-# 4. origin/production erreichbar + Ziel-Commit eindeutig?
-git fetch origin --quiet
-$head = (git rev-parse HEAD).Trim()
-$prod = (git rev-parse origin/production).Trim()
-if ($head -ne $prod) { Fail "HEAD ($head) != origin/production ($prod)" }
-Write-Host "Ziel-Commit: $head OK"
-
-# 5./6. Service + Branch prüfen
-try {
-    $services = Invoke-RestMethod -Uri "https://api.render.com/v1/services?limit=20" -Headers $headers -TimeoutSec 20
-} catch { Fail "Render API Fehler: $($_.Exception.Message)" }
-$cucuri = @($services | Where-Object { $_.service.name -eq "cucuri" })
-if ($cucuri.Count -eq 0) { Fail "Service 'cucuri' nicht gefunden" }
-$svc = $cucuri[0].service
-if ($svc.branch -ne "production") { Fail "Service-Branch '$($svc.branch)' != 'production'" }
-Write-Host ("Service: {0} ({1}) Branch production OK" -f $svc.name, $svc.id)
-
-# 7. Explizite Bestätigung
-Write-Host ""
-Write-Host ("Deploye Commit {0} auf Service {1} (production)?" -f $head, $svc.name) -ForegroundColor Yellow
-$answer = Read-Host "Wirklich deployen? (JA zum Bestätigen)"
-if ($answer -ne "JA") { Fail "Abgebrochen (kein JA)" }
-
-# 8./9. Deploy starten + ID erfassen
-try {
-    $dep = Invoke-RestMethod -Method Post -Uri ("https://api.render.com/v1/services/{0}/deploys" -f $svc.id) -Headers $headers -Body (@{ clearCache = $false } | ConvertTo-Json) -TimeoutSec 30
-} catch { Fail "Deploy-Start fehlgeschlagen: $($_.Exception.Message)" }
-$depId = $dep.deploy.id
-Write-Host "Deploy gestartet: $depId"
-
-# 10. Auf Abschluss warten (max ~10 Min)
-$deadline = (Get-Date).AddMinutes(10)
+$deploy = Invoke-CucuriRender $plan.path -Method Post -Body $plan.body
+if ($deploy.id -cnotmatch '^dep-[a-z0-9]+$') {
+    throw 'Deploy-ID fehlt. Vor einem neuen Versuch den Dienst im Dashboard prüfen.'
+}
+$deadline = [DateTime]::UtcNow.AddMinutes(12)
 do {
-    Start-Sleep -Seconds 20
-    try {
-        $st = Invoke-RestMethod -Uri ("https://api.render.com/v1/services/{0}/deploys/{1}" -f $svc.id, $depId) -Headers $headers -TimeoutSec 20
-    } catch { Write-Host "Status-Abfrage Fehler, warte weiter..." -ForegroundColor Yellow; continue }
-    $status = $st.deploy.status
-    Write-Host "Status: $status"
-} while (($status -notin @("live", "deactivated", "failed", "canceled")) -and ((Get-Date) -lt $deadline))
-if ($status -ne "live") { Fail "Deploy endete mit Status: $status" }
-
-# 11./12. Finaler Status + Healthcheck
-$url = $svc.serviceDetails.url
-if ([string]::IsNullOrWhiteSpace($url)) { Fail "Keine Service-URL bekannt" }
+    $current = Invoke-CucuriRender "services/$ServiceId/deploys/$($deploy.id)"
+    if ($current.status -in @('build_failed','update_failed','pre_deploy_failed','deactivated','canceled')) {
+        throw "Render meldet Deploy-Status $($current.status)."
+    }
+    if ($current.status -eq 'live') { break }
+    Start-Sleep -Seconds 10
+} while ([DateTime]::UtcNow -lt $deadline)
+if ($current.status -ne 'live' -or $current.commit.id -cne $CommitSha) { throw 'Der freigegebene SHA wurde nicht eindeutig live bestätigt.' }
 try {
-    $r = Invoke-WebRequest -Uri "$url/" -TimeoutSec 30 -UseBasicParsing
-    if ($r.StatusCode -ne 200) { Fail "Healthcheck HTTP $($r.StatusCode)" }
-} catch { Fail "Healthcheck fehlgeschlagen: $($_.Exception.Message)" }
-Write-Host "FINAL_STATUS: LIVE ($url) Commit $head"
+    $health = Invoke-RestMethod -Uri 'https://cucuri.onrender.com/healthz' -TimeoutSec 30 -MaximumRedirection 0
+} catch { throw 'Der produktive Healthcheck ist fehlgeschlagen.' }
+if ($health.ready -ne $true) { throw 'Healthcheck meldet keine Datenbankbereitschaft.' }
+Write-Output "Live bestätigt: $CommitSha / $($deploy.id)"

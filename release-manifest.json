@@ -1,0 +1,620 @@
+{
+  "version": "2.0.0",
+  "excludes": [
+    "release-manifest.json"
+  ],
+  "files": [
+    {
+      "path": ".github/workflows/verify.yml",
+      "sha256": "b7e6cd028456e23ff204fd220fda3b3fc12d8386eca495bcf61508b9f86a0ccb"
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "d531f2ee9b66652a7a92c6ef6a925fb2c63eb8253e96cf90371f44edff53b5f4"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "sha256": "d1ca7aa6450acc49ce13132003dd0e657ef8b3e0a957cce5244eff315d7fe8eb"
+    },
+    {
+      "path": "Design.md",
+      "sha256": "972725cca476e256c495ae30b0eb285c94a6851569d0df6eb7a3c67289877dc3"
+    },
+    {
+      "path": "README.md",
+      "sha256": "182807066ffcd338b552446efbd16dc12eb0d1d45822ac0a996e4b32ad63cea2"
+    },
+    {
+      "path": "RELEASE_NOTES.md",
+      "sha256": "ac60f67f0ae16005d8a65a262739992fd67c1a8de808c94cf71ece125e5dc41e"
+    },
+    {
+      "path": "WEBSITE.md",
+      "sha256": "db6daae0d5b1ec5fc5bf53f42f156610aff5ced1cd05695e1ca0a90f3703ee59"
+    },
+    {
+      "path": "docs/Design - Yellow.md",
+      "sha256": "f01592c9b18610efcb2146a97b7ccaa599892f4831acc889ee976d54a5301485"
+    },
+    {
+      "path": "docs/admin-center.md",
+      "sha256": "be7e8893d5564e99b9c3bf9ff7aafa3f5de17c472b7bd3038bccf2f993aa587d"
+    },
+    {
+      "path": "docs/atlas-integration.md",
+      "sha256": "014270cab2cac3a0f6aa54f36ab6985ad397160007d0660836a1e4da24189ca1"
+    },
+    {
+      "path": "docs/community-multiplayer.md",
+      "sha256": "3d916bd7a223e7ff4251dcd83fc332fe064bf0964a67ae4b16623e3e319b2e86"
+    },
+    {
+      "path": "docs/database-legacy.md",
+      "sha256": "6bb04146e84685552384f4579de203f086590408476cbf08de0ac9ced0248782"
+    },
+    {
+      "path": "docs/games-hub.md",
+      "sha256": "e51b5751bcff40f2a7103b8a0b67ba4ec80119da3487f976796ddcbb932021aa"
+    },
+    {
+      "path": "docs/global-polishing.md",
+      "sha256": "76f77c8bf99c996d1a3b57eb40c031c1fdedfd6ca476c1d3ecf92ce48c86469b"
+    },
+    {
+      "path": "docs/guest-mode.md",
+      "sha256": "59f484d9a92f7b0f2ca19fadd3c1dbc74b6f92a925beeec983755708f8bc5da7"
+    },
+    {
+      "path": "docs/jugendwort-8c.md",
+      "sha256": "1f717f00895cc522bbfde8f70fd1ed37d129fa09cc6a714e6d3e0c1ad2972416"
+    },
+    {
+      "path": "docs/klassenkalender.md",
+      "sha256": "c134adceef2c0e966f081ee5be03706f813d3534b4ed85711673dd9f0c74503a"
+    },
+    {
+      "path": "docs/local-release-hardening.md",
+      "sha256": "0046673675dd5e8da8d83604762d562b201d4a7c27e62955ab62c356c12a520b"
+    },
+    {
+      "path": "docs/mongodb-access-recovery-plan.md",
+      "sha256": "5887f08d98bdc4f1ce8e475bed8e402bce3693cb3333ff131cac91d06ffd5189"
+    },
+    {
+      "path": "docs/online-staging.md",
+      "sha256": "b6d89d35a3759ae61a988344eb8b96397d10ef2e3f2b36fe99df17062c654828"
+    },
+    {
+      "path": "docs/online-staging.nginx.conf.example",
+      "sha256": "e20d24230558d268ab97bb656331707274478ee3da429d4554f93994b93b2ab2"
+    },
+    {
+      "path": "docs/passive-xp.md",
+      "sha256": "60fffe0ab41bd67128833b1e8b73bb852a84de69446d6172d13dc7d97944f05b"
+    },
+    {
+      "path": "docs/release-2.0.0.md",
+      "sha256": "cdb74ceccdc16662f1fc62c77c491cea8c32057c8f0c9865629a4f18c3970da5"
+    },
+    {
+      "path": "docs/release-blockers.md",
+      "sha256": "de79e111d2363d113f994f970246de4de2e2edb3bed5173913829c8ce61c80c5"
+    },
+    {
+      "path": "docs/release-readiness-audit.md",
+      "sha256": "f6e5834084fbbe34e8090978dad68f7e608005cde22f174445218c85cd212887"
+    },
+    {
+      "path": "docs/release-readiness-matrix.md",
+      "sha256": "9de3d6333c4c1bd528ef5728f5b13f300be7352a9366bf5264ff2d10a1a04690"
+    },
+    {
+      "path": "docs/release-roadmap.md",
+      "sha256": "84193c69e3b12293399fc51b654425cc85d01298f520f5b66d41ee38bb61ceb1"
+    },
+    {
+      "path": "docs/release-xp-migration.md",
+      "sha256": "4c5d57c5879d5eb83ee87b01ed83cd223b06c18c2e306e117ff52631ff0e9f93"
+    },
+    {
+      "path": "docs/render-setup.md",
+      "sha256": "6f69aaf8a3b8b72a4b68a57a679cbbc56c2fbcafccc8662e31059d88af053e1a"
+    },
+    {
+      "path": "docs/security-stability.md",
+      "sha256": "a9bc6624114fbf714e39330859d3fa1f0ba83122a803e1cd468bae5d3d211253"
+    },
+    {
+      "path": "docs/soundboard.md",
+      "sha256": "db92a5c62dd7ccb7ddd2f751e51cd253ff8d97a44cddd92ca6c96c264787657a"
+    },
+    {
+      "path": "lib/account-erasure.js",
+      "sha256": "5baa6a469c7c3f3cc8f4ccfccf1210c89d69b6675fb4292768194e8b85945b4e"
+    },
+    {
+      "path": "lib/activity-xp.js",
+      "sha256": "8fb848c0f8b6bfa8ece8dbdbc1735ca309ef50e7964f31df3cc80d5cdef4465d"
+    },
+    {
+      "path": "lib/admin-audit.js",
+      "sha256": "32b67abdaec61b9d3a554d695a2b933de297e100fc8a61e7161f54bccbaeca9c"
+    },
+    {
+      "path": "lib/admin-center.js",
+      "sha256": "588c7584e9c4db00f9bb0f239915004333624b2ea79206a66f790c0a0bb88295"
+    },
+    {
+      "path": "lib/berlin-calendar.js",
+      "sha256": "046ae54e6dd12f0ffd05ad4714cc0404225b9e9b5edd8e71fe5856f8a77448e9"
+    },
+    {
+      "path": "lib/calendar-event.js",
+      "sha256": "8a03a0a0b62b6005b0cd3c3f04e7d3c1727f7b756ea04d99dfa33ba62c7ea5af"
+    },
+    {
+      "path": "lib/chat-community.js",
+      "sha256": "84f163fbf3e65fd558fcea8fad7989658e8fe4bf3ce63130aa6b07f14377d79f"
+    },
+    {
+      "path": "lib/chat-search.js",
+      "sha256": "bc7e719ac91494ecb335af884b21dde0200f0d52ba15b90ab6716eed29639b07"
+    },
+    {
+      "path": "lib/class-calendar.js",
+      "sha256": "4d25bae151b4e896293a69871e137fe3c76f51addb562e62e532047981888d35"
+    },
+    {
+      "path": "lib/community-controls.js",
+      "sha256": "d9e1ccaf6635f899ca0c509d6c1f6cb77ad91a7375345990ce1efa2875e88574"
+    },
+    {
+      "path": "lib/community-rpc.js",
+      "sha256": "bda8920ef36f2058f4a486375885b10c267c394aad3d4346784884ef9303e517"
+    },
+    {
+      "path": "lib/fresh-start.js",
+      "sha256": "d8a40cd4583afe8b8f7d291797b5aa7a2c69b00af31d16001eb3314161be5184"
+    },
+    {
+      "path": "lib/future-polls.js",
+      "sha256": "fe5aefef8eee765336713130d0b79c2ae4fbebc3d3e9fe880f210d0de19f3347"
+    },
+    {
+      "path": "lib/game-lobbies.js",
+      "sha256": "bf9204ff5f17f06c686d362be6cfca36ef8e1170f869d26a27616a25a6ba6f0f"
+    },
+    {
+      "path": "lib/game-rules.js",
+      "sha256": "437d216cee5be3182d26fd04a4c4d07f5ad797d8ad10c19a19cd6439c85cb304"
+    },
+    {
+      "path": "lib/jugendwort.js",
+      "sha256": "903e1908409c0114d43ae70ef4ac02b4bd3a94f8572ba787532fda52e5898264"
+    },
+    {
+      "path": "lib/notifications.js",
+      "sha256": "9466469df71f837fd45f5900239de2f9d263f8c5384e10c01a7081077d51b3ad"
+    },
+    {
+      "path": "lib/public-access.js",
+      "sha256": "d7e926f0b86a3287b424fef76da55ff6eddb204aa7387355f27b599c75d5f75b"
+    },
+    {
+      "path": "lib/school-import-parser.js",
+      "sha256": "30566457c7082ad7a483af0badd5545ce75778410e85b0a98d787e2e9bc3150c"
+    },
+    {
+      "path": "lib/school-import.js",
+      "sha256": "b32d4dd76b8f18211fa7b2d779519d680bbd40e4c231d02e393785dcf1cf5b50"
+    },
+    {
+      "path": "lib/screen-share.js",
+      "sha256": "bc62341625170f5910e38d23b7e1a03c566818ad1235a579e0de353a067104f6"
+    },
+    {
+      "path": "lib/session-security.js",
+      "sha256": "456da39ac6044c82942edfc260549a18e2528d806fa449ac4be4c3a0849b85fb"
+    },
+    {
+      "path": "lib/soundboard-catalog.js",
+      "sha256": "77db47ca7ee8e11e30338b98311d17b666d8fdc533ab039126dcc9bf954b39cc"
+    },
+    {
+      "path": "lib/soundboard.js",
+      "sha256": "f1173d370e66c7833395603f87824dcf507957c40fdc6ce96dcf950ddf3007ca"
+    },
+    {
+      "path": "lib/staging-gate.js",
+      "sha256": "ff13036c6ae8b555ddf58cdf5f0d3f90af61059a9009764b8785160a70866cdb"
+    },
+    {
+      "path": "package-lock.json",
+      "sha256": "3341af9f6618eeac45f27195e52137d6149cf20693c78df0aa3a47ea2721386c"
+    },
+    {
+      "path": "package.json",
+      "sha256": "7c1d7639730c5710e5977d099d70fb648c6f69ba3fa5d149d7ed65a53c69e71c"
+    },
+    {
+      "path": "public/Jugendwort/index.html",
+      "sha256": "3d12003908dc4379ca69f97a72dcf30a15ef8fe32fdf136db2f6a5a311307349"
+    },
+    {
+      "path": "public/Jugendwort/jw-script.js",
+      "sha256": "bd6000d1bbd49276d29249203b6dc2e0c68850b3a0cf976edee7a3dfe2984632"
+    },
+    {
+      "path": "public/Jugendwort/jw-style.css",
+      "sha256": "a02e5884f16100e2cc1f1e2c60ad776c181167e870bab685edfa493721704345"
+    },
+    {
+      "path": "public/admin/admin.css",
+      "sha256": "ba3fda63f6a9af4d0f15596dbe4205f215f3880c131d6757acb94eba3d488252"
+    },
+    {
+      "path": "public/admin/admin.js",
+      "sha256": "aa5abfc9744943502ad5bc3d1d7a56346542575a8412e792c1faff7e0c758cd7"
+    },
+    {
+      "path": "public/admin/index.html",
+      "sha256": "697746b19e454ac7a0fb5098ee359c7aa2ffa05f13810648b5cf44066c140d3e"
+    },
+    {
+      "path": "public/audio/chat/received.wav",
+      "sha256": "b84331ca7249f9d9fefba923c9f064d3bff24ab1aa79c16c7b28adeda95b6587"
+    },
+    {
+      "path": "public/audio/chat/sent.wav",
+      "sha256": "00c63ddbabaf224fa44535f0b768507cb5cf4fa94f1bd06156055203532a2466"
+    },
+    {
+      "path": "public/audio/ui/click.wav",
+      "sha256": "94027b9984ccd6e542eadf176957c3b633ebc119f65c52822401de88a0334486"
+    },
+    {
+      "path": "public/audio/ui/close.wav",
+      "sha256": "0e3f130f3182fa092ac9705550e9188db7268852e5ce2b8ad40b88e3f7745b7c"
+    },
+    {
+      "path": "public/audio/ui/error.wav",
+      "sha256": "b2ad1b79a3b19675a07d3bf73b532929cdc07495ab62a1881a010a1c7381f019"
+    },
+    {
+      "path": "public/audio/ui/open.wav",
+      "sha256": "9232c6774efe3fed9894f07c6253290296fa06239c4832b9ec53713caabd0b6c"
+    },
+    {
+      "path": "public/audio/ui/success.wav",
+      "sha256": "bcb7106e895c77680bf6a3dd26a2836064254494a8fa38418b066b1eb9aa66f1"
+    },
+    {
+      "path": "public/audio/voice/disconnected.wav",
+      "sha256": "7b46128e91f7b832b7d07f03e66dab23117d8fa98be81f3e49464dfc93e4d876"
+    },
+    {
+      "path": "public/audio/voice/join.wav",
+      "sha256": "96605f2eab96c96de56d815b66f4a89c7cce1fc623c776d78c5919cafcae2c15"
+    },
+    {
+      "path": "public/audio/voice/leave.wav",
+      "sha256": "ce62194d05af4f7164dbc24f341fa4e56fc07efdd32a2de2ebcce12beb2e4cd9"
+    },
+    {
+      "path": "public/audio/voice/mute.wav",
+      "sha256": "6bf0a689a28bdaa894e0918e6f34040c4955af3795e8a5c178e8a72e4d2224c1"
+    },
+    {
+      "path": "public/audio/voice/reconnecting.wav",
+      "sha256": "fb82cf5ac19a12d58ce7566099614875a087577a18154980d13a1daebc1cfdd6"
+    },
+    {
+      "path": "public/audio/voice/unmute.wav",
+      "sha256": "977cb0cb389199d82b65308ebf45896bb03387cb6cd9c370df0f75c6256f7e2b"
+    },
+    {
+      "path": "public/audio/voice/user_join.wav",
+      "sha256": "82f5b064957a9db224d6205c8d4db512419f261c0afae74d4ec1eaf80ff9ce1f"
+    },
+    {
+      "path": "public/audio/voice/user_leave.wav",
+      "sha256": "769703d82cb1ac85501c737125b48a006b5b1921a0e51c15efb464b69034c02e"
+    },
+    {
+      "path": "public/calendar-import.js",
+      "sha256": "56ae0177634177eb1e8f2234c941275cb235dffd794eadfa0b9e6a9b98b27a89"
+    },
+    {
+      "path": "public/calendar.css",
+      "sha256": "d3219bbec247b0cfd8904a293f0f42655112a8abb28b80264fbe3a62fa68763f"
+    },
+    {
+      "path": "public/class-calendar.js",
+      "sha256": "886c0ac2ff4e4642375f139f641b57286f08ee79f4338245374979d5d99cd103"
+    },
+    {
+      "path": "public/colors.css",
+      "sha256": "0c09ef45418f22a268c9fbce7d31523763a8a2841f3a2c8c9cbaaa5d8f1d49a5"
+    },
+    {
+      "path": "public/community-chat.js",
+      "sha256": "22831d2b7baf1f1a6f161dc6d27c378dd2d815b2465a85db793321390113f625"
+    },
+    {
+      "path": "public/community-games.js",
+      "sha256": "49ef33caa261506a22234b2f1e9fe804f18658255e25b1547960d14e43b8b040"
+    },
+    {
+      "path": "public/community-notifications.js",
+      "sha256": "6f0eab04a65ecfad320eeaace5d1e4687faf9ea9ef112828cdb420554a52eeab"
+    },
+    {
+      "path": "public/community-search.js",
+      "sha256": "8731a484ad5317834e1207e4156aad5ed7ff70ede0661e45e137bfe5b327cab6"
+    },
+    {
+      "path": "public/community.css",
+      "sha256": "13dd6dd191582c9d683541f0b775c8f2aa5a1d8fa1dcc259c9a063c73c4c34c2"
+    },
+    {
+      "path": "public/datenschutz.html",
+      "sha256": "d937ce41213df6cc659b08b00d08c9065824703024edfa622eef74b8e0531c89"
+    },
+    {
+      "path": "public/favicon.png",
+      "sha256": "226cccacae9fab17a36234d90c3908a3a262f1f43f06694d1e040f212e96ef58"
+    },
+    {
+      "path": "public/fonts/hanken-grotesk-400.woff2",
+      "sha256": "787b3fdd0b7e6d59ae7ce14ce7a41d1a44616584b4c919b527da951972d5d87d"
+    },
+    {
+      "path": "public/fonts/hanken-grotesk-500.woff2",
+      "sha256": "31f666af7bff625900c46aa34a05d8620482ba2db37db7b63749b693ab0c72ec"
+    },
+    {
+      "path": "public/fonts/hanken-grotesk-600.woff2",
+      "sha256": "58f23b7ae3e13b21a4dca4c05360be87b3531d60fc1cbff89732cac8fb3019ae"
+    },
+    {
+      "path": "public/fonts/hanken-grotesk-700.woff2",
+      "sha256": "d85de6e272296d06f8205ad11e27140274e0ef97050232777d146eabb71c312d"
+    },
+    {
+      "path": "public/fonts/orbitron-400.woff2",
+      "sha256": "9320ca80be2f4275e7aaa009bc058b9ea46264d4f92b06f0b822c3405cf45841"
+    },
+    {
+      "path": "public/fonts/orbitron-700.woff2",
+      "sha256": "ee6acc5ad5349018f9ca71fab8118144160e110838931874150a1ac3f97db38d"
+    },
+    {
+      "path": "public/fonts/orbitron-900.woff2",
+      "sha256": "ce87e6a1b1955bbc7b1d2d1c30fb5b53af5e34edb5b93a33e28068054892ef74"
+    },
+    {
+      "path": "public/fonts/poppins-500.woff2",
+      "sha256": "cd36de204aca2d5fa263a731f7c20009b5e3d754ba1f1e03c33e93a48f3e7446"
+    },
+    {
+      "path": "public/fonts/poppins-600.woff2",
+      "sha256": "f4e80d9dfd374d02989b87a27b5ed4cb78fbb177c27f1478e9a8b0afb7513149"
+    },
+    {
+      "path": "public/fonts/prata-400.woff2",
+      "sha256": "1b85a8c794709747c9f689b791984c430a2d9716a5cf9440d955bd7d20dad9d0"
+    },
+    {
+      "path": "public/game-assets/chess.svg",
+      "sha256": "ef9ac179fb786f4d958842815a0097b59c02e9f7e58d72446a41e3876fd6d1e5"
+    },
+    {
+      "path": "public/game-assets/chess.wav",
+      "sha256": "551a02fca32ec1b926fff46f697f05dfd58ea1d8d3c5e54e4451007597bc4975"
+    },
+    {
+      "path": "public/game-assets/correct.wav",
+      "sha256": "9c70ba0b322f3154c1aa22c5896b838748359d6aa4b62cf611a6e96174950d42"
+    },
+    {
+      "path": "public/game-assets/drawing.svg",
+      "sha256": "6e492622b37179f8a34a39328d099e4349416fd78de475566cc9f47ccdd61724"
+    },
+    {
+      "path": "public/game-assets/finish.wav",
+      "sha256": "10cf14f4c140e1ea2bf9bd0b3d9dcb593838db63a655fbf9e90dcd1e5985da0d"
+    },
+    {
+      "path": "public/game-assets/four.svg",
+      "sha256": "6f8436ac33a60cffaaf6b3231c0113ccfa0aa33790394e03b6a32551420adb69"
+    },
+    {
+      "path": "public/game-assets/pieces.svg",
+      "sha256": "ade8ae0d104d1cd0159ecb1ae55ce10efcd675520690483b9d1b556e0fb80062"
+    },
+    {
+      "path": "public/game-assets/round.wav",
+      "sha256": "528ab8bac71494dc7ab41fe293e12356f43f4515460608e81006426baa4a554f"
+    },
+    {
+      "path": "public/game-assets/ship.wav",
+      "sha256": "08c7ca31d956240605b751b9172b7ab8fd0c165fb58f0cf4d82842a817832e50"
+    },
+    {
+      "path": "public/game-assets/ships.svg",
+      "sha256": "ad833e32d655c02e8ff0c2bb65b2ab3bb97063674df0f97e60f60efe4a7e507f"
+    },
+    {
+      "path": "public/game-assets/tile.wav",
+      "sha256": "357b62499c3d8714222a87c177fb011f9911dce76f1283bd6766edd3295557de"
+    },
+    {
+      "path": "public/game-assets/ttt.svg",
+      "sha256": "339228e5e232cbfc8a6434c7a67f76ea43481c4f77f3039c7b836b4fadcf1a3e"
+    },
+    {
+      "path": "public/games.css",
+      "sha256": "44339c91d9fc22f3f4a25d90c17095a00387c160d3fde7c91135c7ede81655ed"
+    },
+    {
+      "path": "public/impressum.html",
+      "sha256": "aadd2d4be77070f7a54ed1d9d734aef8d05ca74872427e0744e3fafce116ffe9"
+    },
+    {
+      "path": "public/index.html",
+      "sha256": "66c02878a8515ecef6012db6c512250f98116d2b694b35e249275f9ef876f76c"
+    },
+    {
+      "path": "public/legal.css",
+      "sha256": "2e10db2b7c28a0a9847eb4fbd2ecc00fcef43512676aa2d314e90d3a19c067a6"
+    },
+    {
+      "path": "public/maintenance.html",
+      "sha256": "698267e8993496850789883c553efc6f14b09be9bf7664272ea958a3e581e410"
+    },
+    {
+      "path": "public/moderation.js",
+      "sha256": "5eed8e23a184ca7fe5fa6dbca6887be23ba24ee022ac6a4a4468c90a0d5e964e"
+    },
+    {
+      "path": "public/screen-share.js",
+      "sha256": "cb3141f10cd8d0ad24068c718f0cc2a141308c16a0f0a8397ef07ec52a718d68"
+    },
+    {
+      "path": "public/script.js",
+      "sha256": "dd72157f4eeb89c3beae6774c4fa2b9d9412c43f59bb9f1933ce54336e0408ba"
+    },
+    {
+      "path": "public/session.js",
+      "sha256": "799303c07b09a8e77461c9b3bc66d79d93645c103492e6d23e7278b2ce8109aa"
+    },
+    {
+      "path": "public/soundboard.css",
+      "sha256": "1399d5391997e4d5f7ead9ad53b2e37fa4dc6e1507d46f963e7bbd585e831906"
+    },
+    {
+      "path": "public/soundboard.js",
+      "sha256": "0ea7ad4761cf9aa93907984cdb7e832824622f2259884eb879369bcda097ff41"
+    },
+    {
+      "path": "public/spiel.html",
+      "sha256": "cc91f445159f2f10406e486628109f8bffec6a64f221e4e5bc62548902185feb"
+    },
+    {
+      "path": "public/style.css",
+      "sha256": "322532741a655689d530e713344519ef877afc8f1fe6089ac2238bfe7b36dc38"
+    },
+    {
+      "path": "render.staging.yaml",
+      "sha256": "1914dcf0d42a310f991d41ff4f6999b27fba90c25f3a1e62fcc169db879c6648"
+    },
+    {
+      "path": "render.yaml",
+      "sha256": "ac0c514dd1b6965f643304316baa878468096eabaeaf1eb3d060cdba635e1cb6"
+    },
+    {
+      "path": "scripts/atlas-preview.cjs",
+      "sha256": "b38da59999e26546298444b28d075f5473c01366e1c299a4fc21e7057742ece1"
+    },
+    {
+      "path": "scripts/atlas-test.cjs",
+      "sha256": "656e6ca845862d7bff00b316909d401b65c07aca00a28060aefe721ede836f44"
+    },
+    {
+      "path": "scripts/bootstrap-fresh-start.cjs",
+      "sha256": "be9c6c9889a3563bc347bc45f7e86bb3d2bc876c39f400b9d6bf7e625f311b47"
+    },
+    {
+      "path": "scripts/check-release-manifest.cjs",
+      "sha256": "b24cf2d2bad33bc08af0c63084b56a22efd2e1413e23f6dc4527e018b4d6b0e2"
+    },
+    {
+      "path": "scripts/check-release-secrets.cjs",
+      "sha256": "500852406f2849fe3548e1f258afd4609c7575151ddf9282374cd4e9e89d8d9d"
+    },
+    {
+      "path": "scripts/check-syntax.js",
+      "sha256": "8c23ce54d77d96266c842b6f793753e772e1a0ced551d0525cd74ed4d6a3bb32"
+    },
+    {
+      "path": "scripts/generate-game-sounds.js",
+      "sha256": "2db26ad14f7ad4a9121ab4a619a59d6d7cb094dacf917b1c2d1e53b87034b4c9"
+    },
+    {
+      "path": "scripts/local-bson-rehearsal.cjs",
+      "sha256": "d9e5f662ac8b510c4be6ef6a43d373a3341750600c13afbfbbaaf33c86339c14"
+    },
+    {
+      "path": "scripts/local-staging.cjs",
+      "sha256": "99c00f89eb3c6332b1d1b8507937ce1c3c864fc326d6b1c07b17c58d400859b1"
+    },
+    {
+      "path": "scripts/release-xp-migration.js",
+      "sha256": "5938a3c287919b02538b2a396145166a709743d9c5c00485aea1399ced26d295"
+    },
+    {
+      "path": "scripts/render-production-check.ps1",
+      "sha256": "58302dce5e2fe13d8a9327d3197223578518b0919eb0ebab35501255fcc261f8"
+    },
+    {
+      "path": "scripts/render-production-deploy.ps1",
+      "sha256": "8128148756f0f7b88cc5e3f4d05c380c18b4a786c07f7caeb6ee88e68cf85653"
+    },
+    {
+      "path": "scripts/render-release-tools.ps1",
+      "sha256": "45fb26f90615432f397b0a81ceb4424e79ff87e0b46b375e7b864f2ad8951f78"
+    },
+    {
+      "path": "scripts/reset-phase3-xp.js",
+      "sha256": "3d75745c558508c83b2ddf3436f98ce04c306e3adcf4a3f7f999503a9fc9eb79"
+    },
+    {
+      "path": "scripts/test-atlas-preview.cjs",
+      "sha256": "bb739367b92341dab80db9620beaea44d9bad304bfe71a35070555102d8bfb83"
+    },
+    {
+      "path": "scripts/test-render-release.ps1",
+      "sha256": "9e5d51bd5e7a0d1233c98418bcae5a2dd81b214c94cc4db5634a91e9f5025dcc"
+    },
+    {
+      "path": "server.js",
+      "sha256": "70fc519610e28139b3a3ef5d21cad578f0d5f36d1cfa78d977848ec83d9fb84b"
+    },
+    {
+      "path": "test/activity-xp.test.js",
+      "sha256": "fc0d725dae99983c23f6e46d04cf22a4453c86b433c68ddff1f86219958c705b"
+    },
+    {
+      "path": "test/community.test.js",
+      "sha256": "5869a9d15dfa5a39b40fdf1128ffaeaf54e72862341d647702333e920e7124af"
+    },
+    {
+      "path": "test/fixtures/school-calendar.synthetic.json",
+      "sha256": "5cf148606db1170ca35665741e9fa43e564385692fa98729ad69ad2ffbce4ec4"
+    },
+    {
+      "path": "test/game-rules.test.js",
+      "sha256": "58eff24f9e94de8756b79f191cbfdff95f71b484d1130a297d3cd6efabdc2f78"
+    },
+    {
+      "path": "test/readiness.test.js",
+      "sha256": "0c6d137a0531bec751d9c3cb46c5ddcfdd96d47046115486ee2076ee1c533736"
+    },
+    {
+      "path": "test/release-xp-migration.test.js",
+      "sha256": "07a1c97f195de828ef1c3207d47e2c795a381d425e4d64396c5298d456b7bf31"
+    },
+    {
+      "path": "test/school-calendar.test.js",
+      "sha256": "c159a9d9e708194334a6b9a1a85addd2a65d30ecf7245cff987a102ebb657673"
+    },
+    {
+      "path": "test/soundboard.test.js",
+      "sha256": "fd26612d1e8d5805ff51ac460cad577436074ba6355428e8569c918e7c3c0ed8"
+    },
+    {
+      "path": "test/staging-gate.test.js",
+      "sha256": "0b04b5da0c0658cd48708eb8e45d42b016e847a1d0fadca6184aa3bdad22fec9"
+    }
+  ]
+}

@@ -1,0 +1,77 @@
+/* Cucuri Gaming Yellow — docs/Design - Yellow.md, sections 2 and 5.1 */
+:root {
+  --ink: #ffffff;
+  --muted: rgba(255, 255, 255, 0.68);
+  --faint: rgba(255, 255, 255, 0.62);
+
+  --accent: #facc15;
+  --accent-light: #fde047;
+  --accent-pastel: #fef3c7;
+  --accent-rgb: 250, 204, 21;
+
+  --bg0: #12110b;
+  --bg0-rgb: 18, 17, 11;
+  --bg1: #211d10;
+  --card-rgb: 28, 25, 15;
+  --card: rgba(var(--card-rgb), 0.78);
+  --card-border: rgba(255, 255, 255, 0.14);
+  --rule: rgba(255, 255, 255, 0.23);
+  --btn-ink: #211d10;
+  --gloss-shade: #f5f2e7;
+  --gloss-highlight: #faf7ed;
+
+  --surface-page: var(--bg0);
+  --surface-primary: var(--card);
+  --surface-secondary: rgba(255, 255, 255, .055);
+  --surface-raised: #211d14;
+  --surface-hover: rgba(255, 255, 255, .10);
+  --surface-active: rgba(var(--accent-rgb), .12);
+  --text-primary: var(--ink);
+  --text-secondary: var(--muted);
+  --text-disabled: rgba(255, 255, 255, .48);
+  --border-subtle: var(--card-border);
+  --status-success: #a4e0bb;
+  --status-warning: var(--accent);
+  --status-error: #ff9aa5;
+  --focus-ring: var(--accent);
+  --font-serif: 'Prata', Georgia, serif;
+  --font-body: 'Hanken Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-logo: 'Poppins', system-ui, sans-serif;
+  --text-small: .8125rem;
+  --text-body: .9375rem;
+  --text-section: 1.125rem;
+  --text-heading: clamp(1.5rem, 3vw, 1.75rem);
+  --radius-lg: 22px;
+  --radius-md: 14px;
+  --radius-sm: 8px;
+  --radius-pill: 999px;
+  --shadow-lg: 0 18px 45px rgba(0, 0, 0, .55);
+  --shadow-glow: 0 0 26px rgba(255, 255, 255, .12);
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --motion-fast: 140ms;
+  --motion-panel: 200ms;
+  --layer-side: 500;
+  --layer-header: 900;
+  --layer-search: 950;
+  --layer-inbox-backdrop: 969;
+  --layer-inbox: 970;
+  --layer-sheet-backdrop: 972;
+  --layer-sheet: 973;
+  --layer-soundboard-backdrop: 979;
+  --layer-soundboard: 980;
+  --layer-modal: 1000;
+  --layer-chat-menu: 1500;
+}
+
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/hanken-grotesk-400.woff2") format("woff2"); }
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 500; font-display: swap; src: url("/fonts/hanken-grotesk-500.woff2") format("woff2"); }
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 600; font-display: swap; src: url("/fonts/hanken-grotesk-600.woff2") format("woff2"); }
+@font-face { font-family: "Hanken Grotesk"; font-style: normal; font-weight: 700; font-display: swap; src: url("/fonts/hanken-grotesk-700.woff2") format("woff2"); }
+@font-face { font-family: "Poppins"; font-style: normal; font-weight: 500; font-display: swap; src: url("/fonts/poppins-500.woff2") format("woff2"); }
+@font-face { font-family: "Poppins"; font-style: normal; font-weight: 600; font-display: swap; src: url("/fonts/poppins-600.woff2") format("woff2"); }
+@font-face { font-family: "Prata"; font-style: normal; font-weight: 400; font-display: swap; src: url("/fonts/prata-400.woff2") format("woff2"); }

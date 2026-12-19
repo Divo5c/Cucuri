@@ -4,71 +4,69 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Cucuri Chat</title>
-    <link rel="icon" href="favicon.png" />
-    <link rel="stylesheet" href="style.css" />
+    <link rel="icon" href="/favicon.png" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/community.css">
+    <link rel="stylesheet" href="/calendar.css">
+    <link rel="stylesheet" href="/games.css">
+    <link rel="stylesheet" href="/soundboard.css">
     <script src="/socket.io/socket.io.js"></script>
   </head>
-  <body>
+  <body class="auth-required">
     <header class="chat-header">
-      <h1 class="chat-title">Cucuri Chat</h1>
-      <div class="view-switch" role="tablist" aria-label="Ansicht wechseln">
-        <button id="viewBtnChat" class="active" type="button">💬 Chat</button>
-        <button id="viewBtnWorld" type="button">🌍 Welt</button>
-      </div>
+      <h1 class="chat-title">Cucuri</h1>
+      <nav class="primary-navigation member-only" aria-label="Hauptnavigation">
+        <a id="communityChatHome" class="admin-btn" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4zm4 5h8m-8 3h6"/></svg>Chat</a>
+        <a id="communityCalendar" class="admin-btn" href="/kalender" data-community-feature="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="15" rx="2"/><path d="M3 11h18M8 3v5m8-5v5"/></svg>Kalender</a>
+        <a id="communityGames" class="admin-btn" href="/games" data-community-feature="games"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a3 3 0 0 1 3 2l2 5a2 2 0 0 1-3 2l-3-2H8l-3 2a2 2 0 0 1-3-2l2-5a3 3 0 0 1 3-2Zm0 2v4m-2-2h4m6-1h.01m3 2h.01"/></svg>Spiele</a>
+      </nav>
       <div class="chat-header-actions">
+        <button id="guestSettings" class="admin-btn guest-only" type="button">Einstellungen</button>
+        <button id="guestRegister" class="admin-btn guest-only" type="button">Registrieren</button>
         <button id="rankPill" class="pill hidden" type="button" title="Dein Rang & Level">🎖 –</button>
-        <button id="coinPill" class="pill hidden" type="button" title="Geldbörse öffnen">🪙 –</button>
-        <button id="adminToggle" class="admin-btn hidden">Admin</button>
+        <button id="communityBell" class="admin-btn member-only" type="button" aria-label="Benachrichtigungen" aria-controls="notificationsPanel" aria-expanded="false" data-community-feature="notifications">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-2 7-2 9h16c0-2-2-2-2-9m-8 12a2 2 0 0 0 4 0"/></svg><span aria-hidden="true" hidden></span>
+        </button>
         <button id="profileBtn" class="admin-btn hidden">Profil</button>
-        <button id="jugendwortBtn" class="admin-btn">Jugendwort</button>
+        <button id="voiceMobileToggle" class="admin-btn header-utility" type="button" aria-label="Voice-Chat öffnen" title="Voice-Chat" aria-controls="voicePanelMobile" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0Zm-3 0a6 6 0 0 0 12 0m-6 6v5m-3 0h6"/></svg></button>
+        <button id="toggleGamesBtn" class="admin-btn header-utility" type="button" aria-label="Weitere Spiel-Links" title="Weitere Spiel-Links" aria-controls="gamesMenu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6m0-6-8 8m7 1v5H5V6h5"/></svg></button>
+        <button id="adminToggle" class="admin-btn hidden">Admin</button>
+        <a class="admin-btn" href="/Jugendwort/" data-guest-lock data-preserve-voice>Jugendwort</a>
+        <button id="guestLogin" class="admin-btn guest-only" type="button">Anmelden</button>
         <button id="logoutBtn" class="admin-btn hidden">Logout</button>
       </div>
     </header>
 
     <!-- Login / Register Modal -->
-    <div id="authModal" class="modal active">
+    <div id="authModal" class="modal active" role="dialog" aria-modal="true" aria-label="Anmelden oder registrieren">
       <div class="modal-content">
         <div id="loginTab" class="tab active">
           <h2>🔑 Einloggen</h2>
-          <input type="text" id="loginUsername" placeholder="Username" />
-          <input type="password" id="loginPassword" placeholder="Passwort" />
+          <input type="text" id="loginUsername" placeholder="Username" aria-label="Benutzername" autocomplete="username" />
+          <input type="password" id="loginPassword" placeholder="Passwort" aria-label="Passwort" autocomplete="current-password" />
           <label class="remember-row"><input type="checkbox" id="rememberMe" checked /> Dieses Gerät merken</label>
           <button id="loginBtn">Einloggen</button>
-          <p id="loginError" class="error"></p>
+          <p id="loginError" class="error" role="status"></p>
           <a href="#" id="switchToRegister">Kein Account? Registrieren</a>
+          <button id="continueAsGuest" type="button">Als Gast fortfahren</button>
         </div>
 
         <div id="registerTab" class="tab">
           <h2>👋 Willkommen! <br />Registrieren</h2>
-          <input type="text" id="regUsername" placeholder="Username" />
-          <input type="password" id="regPassword" placeholder="Passwort" />
+          <input type="text" id="regUsername" placeholder="Username" aria-label="Benutzername" autocomplete="username" />
+          <input type="password" id="regPassword" placeholder="Passwort" aria-label="Passwort" autocomplete="new-password" />
+          <label id="invitationField" hidden>Einladungscode<input type="text" id="invitation" autocomplete="off" /></label>
           <button id="registerBtn">Registrieren</button>
-          <p id="registerError" class="error"></p>
+          <p id="registerError" class="error" role="status"></p>
           <a href="#" id="switchToLogin">Schon Account? Einloggen</a>
         </div>
       </div>
     </div>
 
-    <!-- Jugendwort-Ergebnis-Modal -->
-    <div id="jugendwortModal" class="modal">
-      <div class="modal-content jugendwort-modal">
-        <h2>Jugendwort</h2>
-        <p class="jw-text">
-          Die Abstimmung für das Jugendwort in der 7c ist vorbei!
-        </p>
-        <p class="jw-result">
-          Gewonnen hat <span class="jw-term">"Trei"</span> mit
-          <strong>6 Votes</strong>.
-        </p>
-        <p class="jw-footer">--Erstellt von Diraj Voruganti--</p>
-        <button id="jwCloseBtn">Schließen</button>
-      </div>
-    </div>
-
     <!-- Profil-Modal -->
-    <div id="profileModal" class="modal">
+    <div id="profileModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="profileName">
       <div class="modal-content profile-modal">
-        <span class="close" id="profileClose">×</span>
+        <button class="close" id="profileClose" type="button" aria-label="Profil schließen">×</button>
         <div class="profile-head">
           <span id="profileAvatarBig">👤</span>
           <h2 id="profileName">Profil</h2>
@@ -89,253 +87,358 @@
             placeholder="Erzähl kurz was über dich..."
           ></textarea>
           <button id="profileSaveBtn">Speichern</button>
-          <h3>🔊 Sounds</h3>
-          <div id="soundSettings" class="sound-settings">
-            <label class="sound-row sound-toggle"><input type="checkbox" id="soundEnabled" checked /> Sounds an</label>
-            <label class="sound-row">Master<input type="range" id="soundMaster" min="0" max="100" step="1" value="80" /></label>
-            <label class="sound-row">UI<input type="range" id="soundUI" min="0" max="100" step="1" value="80" /></label>
-            <label class="sound-row">Benachrichtigungen<input type="range" id="soundNotif" min="0" max="100" step="1" value="70" /></label>
-            <label class="sound-row">Voice<input type="range" id="soundVoice" min="0" max="100" step="1" value="70" /></label>
-            <label class="sound-row">World<input type="range" id="soundWorld" min="0" max="100" step="1" value="70" /></label>
-            <label class="sound-row">Ambient<input type="range" id="soundAmbient" min="0" max="100" step="1" value="30" /></label>
-            <p class="sound-hint">Voice regelt nur Feedback-Töne, nicht die Sprachübertragung.</p>
-          </div>
+          <button id="profileSettings" type="button">Einstellungen</button>
         </div>
+        <button id="profileBlock" type="button" class="hidden">Blockieren</button>
         <p id="profileMsg" class="profile-msg"></p>
       </div>
     </div>
 
-    <!-- Haupt-Chat + Lobby + Voice -->
-    <div id="chatContainer" class="hidden">
-      <div class="chat-main">
-        <div id="messages"></div>
 
-        <!-- 2D-Welt: Die Stadt — Gebäude, Räume, Proximity-Voice, Jobs & Ränge -->
-        <div id="worldView" class="world-view hidden">
-          <div class="world-head">
-            <h2>Stadt</h2>
-            <span id="worldStatus">WASD / Pfeiltasten zum Laufen.</span>
-            <button id="flashBtn" class="world-voice-btn flash-btn hidden" type="button">🔦 Taschenlampe</button>
-            <button id="worldVoiceBtn" class="world-voice-btn" type="button">🎙 Welt-Voice: An</button>
-            <button id="worldBackBtn" class="world-back-btn" type="button">Zurück -&gt;</button>
+    <div id="settingsModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="settingsTitle">
+      <div class="modal-content settings-modal">
+        <button id="settingsClose" class="close" type="button" aria-label="Einstellungen schließen"><span aria-hidden="true">×</span></button>
+        <h2 id="settingsTitle">Einstellungen</h2>
+        <div class="settings-grid">
+          <section class="settings-section member-only" aria-labelledby="settingsAppearance">
+            <h3 id="settingsAppearance">Darstellung</h3>
+            <label class="settings-switch"><span>Benutzerlevel anzeigen</span><input type="checkbox" id="showUserLevels"></label>
+            <p id="settingsMsg" class="profile-msg" role="status"></p>
+          </section>
+          <section class="settings-section settings-audio" aria-labelledby="settingsAudio">
+          <h3 id="settingsAudio">Audio und Voice</h3>
+          <div id="soundSettings" class="sound-settings">
+            <label class="settings-switch"><span>Sounds an</span><input type="checkbox" id="soundEnabled" checked></label>
+            <label class="sound-row">Master<input type="range" id="soundMaster" min="0" max="100" step="1" value="80" /></label>
+            <label class="sound-row">UI<input type="range" id="soundUI" min="0" max="100" step="1" value="80" /></label>
+            <label class="sound-row">Benachrichtigungen<input type="range" id="soundNotif" min="0" max="100" step="1" value="70" /></label>
+            <label class="sound-row">Voice<input type="range" id="soundVoice" min="0" max="100" step="1" value="70" /></label>
+            <p class="sound-hint">Voice regelt nur Feedback-Töne, nicht die Sprachübertragung.</p>
           </div>
-          <div id="worldWrap">
-            <canvas id="worldCanvas" width="960" height="600"></canvas>
-            <div id="worldBubbles"></div>
-            <div id="interactPrompt" class="interact-prompt hidden"></div>
-            <div id="hungerBar" class="hunger-bar" title="Hunger — iss etwas aus deiner Geldbörse (R), sonst läufst du langsamer!">
-              <span class="hunger-icon">🍗</span>
-              <div class="hunger-track"><div class="hunger-fill"></div></div>
-            </div>
-            <div id="joyZone" class="joy-zone" aria-label="Bewegen">
-              <div id="joyKnob" class="joy-knob"></div>
-            </div>
-            <button id="interactBtn" class="interact-btn" type="button"></button>
-            <div id="jobPanel" class="job-panel hidden"></div>
-          </div>
-          <p class="world-hint">WASD/Pfeile = laufen • E = interagieren • Q = Item ablegen • R = Inventar • V = Voice-Modus • M = stumm • F = Taschenlampe</p>
+          <fieldset class="settings-soundboard member-only">
+            <legend>Soundboard</legend>
+            <label class="sound-row"><span>Lautstärke</span><input type="range" id="settingsSoundboardVolume" min="0" max="100" value="40"></label>
+            <label class="settings-switch"><span>Soundboard stumm</span><input type="checkbox" id="settingsSoundboardMute"></label>
+          </fieldset>
+          </section>
+          <section class="settings-section member-only" aria-labelledby="settingsNotifications" data-community-feature="notifications">
+            <h3 id="settingsNotifications">Benachrichtigungen</h3>
+            <button type="button" class="admin-btn settings-link" id="openInboxSettings">Kategorien und Ruhemodus</button>
+          </section>
+          <section class="settings-section member-only" aria-labelledby="settingsAccount">
+            <h3 id="settingsAccount">Konto und Privatsphäre</h3>
+            <button type="button" class="admin-btn settings-link" id="openAccountProfile">Eigenes Profil öffnen</button>
+            <a href="/datenschutz.html">Datenschutz</a>
+          </section>
         </div>
-
-    <!-- Coming Soon für den (deaktivierbaren) Welt-Lock -->
-    <div id="comingSoon" class="coming-soon hidden">
-      <div class="coming-soon-content">
-        <h1>CUCURI</h1>
-        <h2>🌍 WORLD</h2>
-        <p class="coming-soon-title">COMING SOON</p>
-        <p class="coming-soon-text">Wir arbeiten gerade an der Welt.<br>Voice Chat ist bereits verfügbar.<br>Die Welt folgt in einem späteren Update.</p>
-        <button class="coming-soon-btn" onclick="document.getElementById('comingSoon').classList.add('hidden'); document.getElementById('viewBtnChat')?.click(); document.getElementById('voiceMenu')?.classList.remove('closed'); document.getElementById('voicePanelMobile')?.setAttribute('aria-hidden','false');">Zum Voice Chat</button>
       </div>
     </div>
 
-    <!-- Voice-Hinweis beim Welt-Eintritt (einmalig, per Checkbox abschaltbar) -->
-    <div id="voiceNotice" class="modal">
-      <div class="modal-content game-modal">
-        <h2>🎙 Voice-Chat in der Stadt</h2>
-        <p class="profile-bio">Du bist automatisch im <strong>Welt-Voice</strong>: Im selben Raum (draußen in der Nähe) hörst du andere — verhalte dich fair. Über „Welt-Voice" oben (oder Taste V) wechselst du jederzeit in den <strong>öffentlichen Voice</strong> (Lobby). Ohne Mikrofon hörst du einfach nur mit.</p>
-        <p><label style="display:flex;align-items:center;gap:8px;font-size:0.9rem;"><input type="checkbox" id="voiceNoticeHide" style="width:18px;height:18px;flex-shrink:0;margin:0;"> Nicht mehr anzeigen</label></p>
-        <p><button id="voiceNoticeOk" class="coming-soon-btn">Verstanden</button></p>
-      </div>
-    </div>
-
-    <!-- Geldbörse -->
-    <div id="walletModal" class="modal">
-      <div class="modal-content game-modal">
-        <span class="close" id="walletClose">×</span>
-        <h2>Geldbörse</h2>
-        <p id="walletBalance" class="profile-bio">Kontostand: – 🪙</p>
-        <div id="walletItems"></div>
-      </div>
-    </div>
-
-    <!-- Job-Terminal -->
-    <div id="jobModal" class="modal">
-      <div class="modal-content game-modal">
-        <span class="close" id="jobClose">×</span>
-        <h2>Job-Terminal</h2>
-        <div id="jobBody"></div>
-      </div>
-    </div>
-
-    <!-- Shop -->
-    <div id="shopModal" class="modal">
-      <div class="modal-content game-modal">
-        <span class="close" id="shopClose">×</span>
-        <h2 id="shopTitle">Shop</h2>
-        <div id="shopItems"></div>
-        <p id="shopMsg" class="profile-msg"></p>
-      </div>
-    </div>
-
-    <!-- Rathaus / Stadt -->
-    <div id="cityModal" class="modal">
-      <div class="modal-content game-modal">
-        <span class="close" id="cityClose">×</span>
-        <h2 id="cityHead">Stadt</h2>
-        <p id="cityGoal" class="profile-bio"></p>
-        <div id="cityProjects"></div>
-        <p id="cityMsg" class="profile-msg"></p>
-        <h3>🏆 Rangliste (Top 10)</h3>
-        <div id="cityLeader" class="leaderboard"></div>
-      </div>
-    </div>
-
+    <!-- Haupt-Chat + Lobby + Voice -->
+    <main id="chatContainer">
+      <div class="chat-main">
+        <div class="guest-chat-header guest-only">
+          <h2>Chatvorschau</h2>
+          <span class="guest-badge">Gastmodus</span>
+        </div>
+        <div class="community-chat-tools member-only">
+          <button type="button" class="admin-btn chat-pin-toggle" id="chatPins" data-community-feature="chat" aria-controls="chatPinsPanel" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 3 21 8l-3 1-3 4v3l-2 2-7-7 2-2h3l4-3 1-3ZM9 15l-5 5"/></svg>
+            <span>Pins</span>
+          </button>
+          <div class="chat-search-entry" id="chatSearch" data-community-feature="search">
+            <label class="chat-search-quick"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chatSearchIcon"/></svg>
+              <input id="chatSearchQuick" type="search" maxlength="80" placeholder="Nachrichten suchen …" aria-label="Nachrichten im Chat suchen" aria-controls="chatSearchPanel">
+              <kbd aria-hidden="true">Ctrl K</kbd>
+            </label>
+            <button type="button" class="admin-btn chat-search-open" id="chatSearchOpen" aria-label="Chat durchsuchen" aria-controls="chatSearchPanel" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chatSearchIcon"/></svg></button>
+          </div>
+        </div>
+        <button id="loadOlderChat" class="chat-load-older member-only" type="button" hidden>Ältere Nachrichten laden</button>
+        <div id="messages" tabindex="-1">
+          <p class="guest-empty">Hier erscheint anonymisierte Chat-Aktivität.</p>
+        </div>
+        <button id="chatSearchLatest" class="chat-load-older member-only" type="button" hidden>↓ Zu neuesten Nachrichten</button>
+        <div id="moderationFeedback" class="moderation-feedback" hidden>
+          <p role="status"></p><button class="chat-icon-btn" type="button" aria-label="Meldung schließen">×</button>
+        </div>
+        <div id="chatCompose" class="chat-compose" hidden></div>
+        <div id="mentionNames" class="chat-mentions" role="listbox" hidden aria-label="Vorgeschlagene Benutzernamen"></div>
         <div class="input-area">
           <input
             type="text"
             id="messageInput"
-            placeholder="Nachricht schreiben..."
+            placeholder="Zum Schreiben anmelden…" disabled
+            aria-label="Nachricht schreiben"
+            role="combobox"
+            aria-expanded="false"
+            aria-autocomplete="list"
+            aria-controls="mentionNames"
             maxlength="200"
           />
-          <button id="sendBtn">Senden</button>
+          <button id="sendBtn" type="button" data-guest-lock>Senden</button>
         </div>
       </div>
 
+      <aside id="chatSearchPanel" class="chat-search-pane" aria-labelledby="chatSearchTitle" hidden>
+        <header class="chat-search-heading">
+          <h2 id="chatSearchTitle">Suchergebnisse</h2>
+          <button id="chatSearchClose" class="voice-action" type="button" aria-label="Suche schließen"><span class="chat-search-back">← Zurück</span><span class="chat-search-x" aria-hidden="true">×</span></button>
+        </header>
+        <form id="chatSearchQuery" class="chat-search-query" role="search">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#chatSearchIcon"/></svg>
+          <input id="chatSearchTerm" type="search" maxlength="80" placeholder="Nachrichten suchen" aria-label="Nachrichten suchen">
+          <button id="chatSearchClear" type="button" class="voice-action" aria-label="Suchbegriff löschen" hidden>×</button>
+        </form>
+        <div class="chat-search-toolbar">
+          <button id="chatSearchFilters" type="button" class="voice-action" aria-expanded="false" aria-controls="chatSearchFilterForm">Filter</button>
+          <select id="chatSearchOrder" aria-label="Reihenfolge"><option value="new">Neueste zuerst</option><option value="old">Älteste zuerst</option></select>
+        </div>
+        <div id="chatSearchScroll" class="chat-search-scroll">
+          <form id="chatSearchFilterForm" class="chat-search-filter-form" hidden>
+            <label>Autor<input id="chatSearchAuthor" maxlength="20" type="text" list="chatSearchAuthors" autocomplete="off"></label>
+            <datalist id="chatSearchAuthors"></datalist>
+            <div class="chat-search-dates">
+              <label>Von<input id="chatSearchFrom" type="date"></label>
+              <label>Bis<input id="chatSearchTo" type="date"></label>
+            </div>
+            <div class="chat-search-filter-actions">
+              <button id="chatSearchResetFilters" type="button" class="voice-action">Zurücksetzen</button>
+              <button type="submit" class="voice-action">Filter anwenden</button>
+            </div>
+          </form>
+          <div id="chatSearchChips" class="chat-search-chips" aria-label="Aktive Filter" hidden></div>
+          <p id="chatSearchCount" class="chat-search-count" hidden></p>
+          <p id="chatSearchStatus" class="chat-search-status" role="status"></p>
+          <div id="chatSearchResults" class="chat-search-results"></div>
+          <button id="chatSearchMore" type="button" class="voice-action chat-search-more" hidden>Weitere Ergebnisse laden</button>
+        </div>
+      </aside>
+      <svg width="0" height="0" class="chat-search-symbol" aria-hidden="true"><symbol id="chatSearchIcon" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="5.75"/><path d="m15 15 4 4"/></symbol></svg>
+
       <!-- Lobby-Sidebar -->
       <div class="sidebar">
-        <h3>Lobby</h3>
+        <h3 data-guest-lock>Lobby</h3>
+        <p class="guest-only locked-lobby">Die Benutzerliste ist nach der Anmeldung sichtbar.</p>
         <ul id="onlineList"></ul>
       </div>
 
       <aside id="voiceSidebar" class="voice-panel" aria-label="Voice Chat">
         <div class="voice-panel__heading">
           <div><span class="voice-panel__eyebrow">LIVE AUDIO</span><h2>Voice Lobby</h2></div>
-          <span id="voiceConnectionDot" class="voice-dot" aria-label="Nicht verbunden"></span>
+          <span id="voiceConnectionDot" class="voice-dot" aria-hidden="true"></span>
         </div>
-        <p id="voiceStatus" class="voice-panel__status">Bereit zum Beitreten</p>
+        <div class="guest-only voice-guest">
+          <p class="voice-panel__status">Voice ist für angemeldete Mitglieder verfügbar.</p>
+          <button type="button" class="admin-btn voice-guest-login" data-guest-lock>Für Voice anmelden</button>
+        </div>
+        <div class="member-only">
+        <p id="voiceStatus" class="voice-panel__status" role="status">Bereit zum Beitreten</p>
         <div class="voice-panel__room"><span>🎙</span><div><strong>Lobby</strong><small id="voiceMemberCount">0 Teilnehmer</small></div></div>
+        <label class="voice-room-picker" hidden>Raum <select aria-label="Voice-Raum"></select></label>
         <div class="voice-panel__actions">
           <button id="voiceJoinBtn" class="voice-action voice-action--primary">Voice beitreten</button>
           <button id="voiceMuteBtn" class="voice-action" disabled>Mikro stumm</button>
           <button id="voiceLeaveBtn" class="voice-action voice-action--danger" disabled>Verlassen</button>
         </div>
+        <div class="voice-media-tools">
+        <div class="screen-share-controls" hidden>
+          <p class="screen-live" hidden></p>
+          <button type="button" class="voice-action screen-share-toggle">Bildschirm teilen</button>
+          <button type="button" class="voice-action screen-share-open" hidden>Übertragung öffnen</button>
+          <p class="screen-share-status" role="status" hidden></p>
+        </div>
+        <button type="button" class="voice-action soundboard-toggle" title="Soundboard öffnen" aria-label="Soundboard" aria-controls="soundboardPanel" aria-expanded="false" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11v2m4-5v8m5-12v16m5-12v8m4-5v2"/></svg></button>
+        </div>
+        <p class="voice-soundboard-playback" hidden></p>
         <h3 class="voice-panel__members-title">Im Raum</h3>
         <ul id="voiceParticipants" class="voice-members"><li class="voice-members__empty">Noch niemand im Raum</li></ul>
+        </div>
       </aside>
-    </div>
+    </main>
 
-    <!-- Admin-Panel -->
-    <div id="adminPanel" class="admin-panel hidden">
-      <div class="admin-panel-content">
-        <h2>Admin‑Panel</h2>
-        <p class="admin-info">
-          Angemeldet als Admin: <span id="adminName"></span>
-        </p>
-
-        <section class="admin-section">
-          <h3>User‑Verwaltung</h3>
-          <div class="admin-row">
-            <input
-              type="text"
-              id="banUsername"
-              placeholder="Username bannen/entbannen"
-            />
-            <button id="banBtn">Bann umschalten</button>
+    <main id="calendarPanel" class="calendar-page member-only" aria-labelledby="calendarHeading" hidden>
+      <header class="calendar-page-head">
+        <div><div class="calendar-utilities"><a href="/" class="calendar-back-link" id="calendarBack">← Zum Chat</a><button type="button" class="calendar-control" id="calendarVoice" aria-controls="voicePanelMobile" aria-expanded="false">Voice</button></div><h1 id="calendarHeading" tabindex="-1">Klassenkalender</h1><p>8c · Schuljahr 2026/27</p></div>
+        <div class="calendar-head-actions">
+          <button type="button" class="calendar-control" id="calendarImport" hidden>Schultermine importieren</button>
+          <button type="button" class="calendar-control calendar-primary calendar-create">Termin vorschlagen</button>
+        </div>
+      </header>
+      <p class="calendar-feedback" role="status" hidden></p>
+      <div id="calendarOverview">
+        <div class="calendar-toolbar">
+          <div class="calendar-period-controls">
+            <button type="button" class="calendar-control calendar-prev" aria-label="Vorheriger Zeitraum">‹</button>
+            <button type="button" class="calendar-control calendar-today">Heute</button>
+            <button type="button" class="calendar-control calendar-next" aria-label="Nächster Zeitraum">›</button>
+            <h2 class="calendar-period"></h2>
           </div>
-          <div class="admin-row">
-            <input type="text" id="oldName" placeholder="Alter Name" />
-            <input type="text" id="newName" placeholder="Neuer Name" />
-            <button id="renameBtn">Namen ändern</button>
+          <div class="calendar-modes" role="group" aria-label="Kalenderansicht">
+            <button type="button" data-view="month" aria-pressed="true">Monat</button>
+            <button type="button" data-view="week" aria-pressed="false">Woche</button>
+            <button type="button" data-view="agenda" aria-pressed="false">Agenda</button>
           </div>
-        </section>
-
-        <section class="admin-section">
-          <h3>Economy‑Verwaltung</h3>
-          <div class="admin-row">
-            <input type="text" id="ecoTarget" placeholder="Spieler" />
-            <input type="number" id="ecoAmount" placeholder="Betrag" min="0" max="1000000" />
-          </div>
-          <div class="admin-row">
-            <button id="ecoSetBtn">Coins setzen</button>
-            <button id="ecoAddBtn">+ Coins</button>
-            <button id="ecoRemoveBtn">- Coins</button>
-          </div>
-          <div class="admin-row">
-            <button id="ecoSetXpBtn">XP setzen</button>
-            <button id="ecoAddXpBtn">+ XP</button>
-            <button id="ecoRemoveXpBtn">- XP</button>
-          </div>
-          <p id="ecoMsg" class="admin-hint"></p>
-        </section>
-
-        <section class="admin-section">
-          <h3>Account löschen</h3>
-          <div class="admin-row">
-            <input type="text" id="delUsername" placeholder="Zu löschender Username" />
-            <button id="delUserBtn" class="danger">Endgültig löschen</button>
-          </div>
-          <p class="admin-hint">Löscht den Account samt Nachrichten und wirft die Person sofort raus. Dein eigener Account ist geschützt.</p>
-        </section>
-
-        <section class="admin-section">
-          <h3>Chat‑Verwaltung</h3>
-          <div class="admin-row">
-            <button id="clearChatBtn" class="danger">
-              Gesamten Chat löschen
-            </button>
-          </div>
-          <p class="admin-hint">
-            Einzelne Nachrichten: als Admin mit der Maus über eine Nachricht
-            fahren → auf ✕ klicken.
-          </p>
-        </section>
+        </div>
+        <div class="calendar-layout">
+          <section class="calendar-content" aria-label="Kalenderübersicht" tabindex="-1"></section>
+          <aside class="calendar-side" aria-label="Tagesübersicht">
+            <div class="calendar-summary"></div>
+            <div class="calendar-detail" aria-labelledby="calendarDetailTitle" hidden></div>
+          </aside>
+        </div>
       </div>
-    </div>
+      <section id="calendarTool" class="calendar-tool" aria-label="Kalenderwerkzeug" hidden></section>
+      <div class="calendar-sheet-backdrop" hidden></div>
+    </main>
+
+    <main id="gamesPanel" class="games-page member-only" aria-labelledby="gamesTitle" hidden>
+      <header class="games-page-header">
+        <div class="games-utilities">
+          <a href="/" class="games-home">← Zum Chat</a>
+          <button type="button" class="games-back" hidden>← Spieleübersicht</button>
+          <button type="button" class="games-voice" aria-controls="voicePanelMobile" aria-expanded="false">Voice</button>
+        </div>
+        <h1 id="gamesTitle" tabindex="-1">Games Hub</h1>
+      </header>
+      <p class="games-status" role="status" hidden></p>
+      <div class="games-content"></div>
+    </main>
 
     <!-- Games-Menü -->
-    <div id="gamesMenu" class="games-menu closed">
-      <button id="toggleGamesBtn" class="toggle-btn">🎮</button>
+    <section id="gamesMenu" class="games-menu" aria-label="Weitere Spiel-Links" hidden>
       <div class="games-list">
         <a
           href="https://makeitmeme.com/de/"
           target="_blank"
-          class="game-btn meme"
+          class="game-btn member-only meme"
           >Make It Meme</a
         >
-        <a href="https://skribbl.io/" target="_blank" class="game-btn skribbl"
+        <a href="https://skribbl.io/" target="_blank" class="game-btn member-only skribbl"
           >Skribbl.io</a
         >
-        <a href="https://agar.io/" target="_blank" class="game-btn agario"
+        <a href="https://agar.io/" target="_blank" class="game-btn member-only agario"
           >Agar.io</a
         >
         <a
           href="https://openguessr.com/multiplayer"
           target="_blank"
-          class="game-btn guessr"
+          class="game-btn member-only guessr"
           >OpenGuessr</a
         >
         <a href="/spiel.html" target="_blank" class="game-btn meinspiel"
           >🎮 Mein Spiel</a
         >
-        <a href="/downloads/Trash Recorder.exe" class="game-btn trash-recorder" download>💾 Trash Recorder herunterladen</a>
       </div>
-    </div>
+    </section>
 
     <!-- Voice-Menü rechts in der Mitte (wie Games-Menü links) -->
     <div id="voiceMenu" class="voice-menu closed">
-      <button id="voiceMobileToggle" class="voice-toggle-btn" aria-label="Voice-Chat öffnen">🎙</button>
       <div id="voicePanelMobile" class="voice-panel-side" aria-hidden="true"></div>
     </div>
 
-    <script src="script.js"></script>
+    <footer class="legal-footer">
+      <a href="/impressum.html" data-preserve-voice>Impressum</a> · <a href="/datenschutz.html" data-preserve-voice>Datenschutz</a>
+    </footer>
+
+    <dialog id="screenShareConsent" class="screen-dialog" aria-labelledby="screenConsentTitle">
+      <form method="dialog">
+        <h2 id="screenConsentTitle">Bildschirm teilen</h2>
+        <p>Andere im Voice-Raum können private Inhalte und Benachrichtigungen sehen. Schließe vertrauliche Inhalte oder wähle gezielt ein Fenster oder einen Tab.</p>
+        <label><input type="checkbox" class="screen-share-audio"> Systemaudio anfragen, falls unterstützt</label>
+        <div class="screen-dialog-actions">
+          <button class="voice-action" value="cancel">Abbrechen</button>
+          <button class="voice-action screen-consent-confirm" type="button">Freigabe auswählen</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="screenSharePlayer" class="screen-dialog screen-player" aria-labelledby="screenPlayerTitle">
+      <h2 id="screenPlayerTitle"></h2>
+      <video autoplay playsinline></video>
+      <p class="screen-player-status" role="status"></p>
+      <div class="screen-dialog-actions">
+        <button class="voice-action screen-player-play" type="button" hidden>Wiedergabe starten</button>
+        <button class="voice-action screen-player-audio" type="button" hidden>Systemaudio einschalten</button>
+        <button class="voice-action screen-player-fullscreen" type="button" hidden>Vollbild</button>
+        <button class="voice-action screen-player-report" type="button" hidden>Melden</button>
+        <button class="voice-action screen-player-close" type="button">Schließen</button>
+      </div>
+    </dialog>
+    <div id="chatActionMenu" class="chat-flyout" popover="manual" hidden role="group" aria-label="Nachrichtenaktionen"></div>
+    <div id="chatReactionMenu" class="chat-flyout chat-reaction-picker" popover="manual" hidden role="group" aria-label="Reaktion auswählen"></div>
+    <section id="chatPinsPanel" class="chat-flyout chat-pins-panel" popover="manual" hidden aria-labelledby="chatPinsTitle">
+      <header><h2 id="chatPinsTitle">Angepinnte Nachrichten</h2><button class="chat-icon-btn chat-pins-close" type="button" aria-label="Pins schließen">×</button></header>
+      <div class="chat-pins-list"></div>
+    </section>
+    <div id="notificationBackdrop" aria-hidden="true" hidden></div>
+    <section id="notificationsPanel" class="notification-inbox" aria-labelledby="notificationTitle" hidden>
+      <header class="notification-header">
+        <button type="button" class="notification-icon notification-back" aria-label="Zurück" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6m-6-6h12"/></svg>
+        </button>
+        <h2 id="notificationTitle">Benachrichtigungen</h2>
+        <button type="button" class="notification-icon notification-settings" aria-label="Benachrichtigungseinstellungen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.8 2.4-2 .9-2.3-.9-2 3.3 1.8 1.8v3l-1.8 1.8 2 3.3 2.3-.9 2 .9L10 21h4l.8-2.4 2-.9 2.3.9 2-3.3-1.8-1.8v-3l1.8-1.8-2-3.3-2.3.9-2-.9L14 3Z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+        <button type="button" class="notification-icon notification-close" aria-label="Benachrichtigungen schließen">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg>
+        </button>
+      </header>
+      <div class="notification-toolbar">
+        <div class="notification-tabs" role="tablist" aria-label="Benachrichtigungen filtern">
+          <button type="button" id="notificationTabAll" role="tab" aria-selected="true" aria-controls="notificationFeed">Alle</button>
+          <button type="button" id="notificationTabUnread" role="tab" aria-selected="false" aria-controls="notificationFeed" tabindex="-1">Ungelesen</button>
+        </div>
+        <button type="button" class="notification-all" disabled>Alle als gelesen markieren</button>
+      </div>
+      <p class="notification-feedback" role="status" hidden></p>
+      <div class="notification-scroll">
+        <div id="notificationFeed" role="tabpanel" aria-labelledby="notificationTabAll">
+          <p class="notification-status" role="status"></p>
+          <div class="notification-list"></div>
+          <button type="button" class="notification-next" hidden>Weitere laden</button>
+        </div>
+        <div class="notification-preferences" hidden></div>
+      </div>
+    </section>
+    <div id="soundboardBackdrop" hidden></div>
+    <section id="soundboardPanel" role="dialog" aria-labelledby="soundboardTitle" hidden>
+      <header class="soundboard-head">
+        <h2 id="soundboardTitle" tabindex="-1">Soundboard</h2>
+        <button type="button" class="soundboard-icon" data-sb-settings aria-label="Einstellungen" aria-controls="soundboardPreferences" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16M8 3v6m8 0v6m-6 0v6"/></svg></button>
+        <button type="button" class="soundboard-icon" data-sb-close aria-label="Schließen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
+      </header>
+      <div class="soundboard-search" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="5.5"/><path d="m15 15 4 4"/></svg>
+        <input type="search" aria-label="Sounds suchen" placeholder="Sounds suchen" autocomplete="off">
+        <button type="button" class="soundboard-icon" data-sb-clear aria-label="Suche leeren" hidden>×</button>
+      </div>
+      <div class="soundboard-filters" role="group" aria-label="Soundkategorien" hidden></div>
+      <div class="soundboard-library" hidden><div class="soundboard-sounds"></div><p class="soundboard-empty" hidden></p></div>
+      <div class="soundboard-no-catalog">
+        <div class="soundboard-empty-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 11v2m4-5v8m5-12v16m5-12v8m4-5v2"/></svg></div>
+        <p>Noch keine Sounds</p>
+      </div>
+      <footer class="soundboard-footer">
+        <div class="soundboard-modes" role="group" aria-label="Wiedergabemodus" hidden>
+          <button type="button" data-sb-mode="room" aria-pressed="true">Im Raum</button>
+          <button type="button" data-sb-mode="preview" aria-pressed="false">Nur ich</button>
+        </div>
+        <label class="soundboard-volume">Lautstärke <input type="range" aria-label="Lautstärke" min="0" max="100" value="40"><output aria-hidden="true">40 %</output></label>
+        <div id="soundboardPreferences" hidden><label><input type="checkbox"> Soundboard stumm</label></div>
+        <p class="soundboard-status" role="status" hidden><span></span><span aria-hidden="true" hidden></span></p>
+        <p class="soundboard-playing" hidden></p>
+      </footer>
+    </section>
+    <script src="/session.js"></script>
+    <script src="/moderation.js"></script>
+    <script src="/community-chat.js"></script>
+    <script src="/community-search.js"></script>
+    <script src="/community-notifications.js"></script>
+    <script src="/calendar-import.js"></script>
+    <script src="/class-calendar.js"></script>
+    <script src="/soundboard.js"></script>
+    <script src="/screen-share.js"></script>
+    <script src="/script.js"></script>
   </body>
 </html>

@@ -1,11 +1,68 @@
-require("dotenv").config();
+const atlasPreview = require.main?.filename === require.resolve("./scripts/atlas-preview.cjs")
+  ? require.main.exports.atlasPreview : undefined;
+const adminViewCookie = atlasPreview ? "cucuri_atlas_admin_view" : "cucuri_admin_view";
+if (!atlasPreview) require("dotenv").config();
 
 const express = require("express");
 const http = require("http");
-const crypto = require("crypto");
+const { isIP } = require("net");
+const { createHmac, randomBytes } = require("node:crypto");
 const bcrypt = require("bcrypt");
 const socketIo = require("socket.io");
 const mongoose = require("mongoose");
+const { mountJugendwort } = require("./lib/jugendwort");
+const { createActivityXp, MINUTE_MS, CHAT_XP } = require("./lib/activity-xp");
+const { createRateLimit, createGuestActivity } = require("./lib/public-access");
+const { TOKEN_FORMAT, hashToken, processSessionHash, createSession, validSessionFilter, revokeSession } = require("./lib/session-security");
+const { eraseAccount } = require("./lib/account-erasure");
+const { hostedTarget, verifyFreshAdmin } = require("./lib/fresh-start");
+const { createStagingGate } = require("./lib/staging-gate");
+const { createCommunityControls, activeUntil, blockFilter, accountBlocked } = require("./lib/community-controls");
+const { installAdminCenter } = require("./lib/admin-center");
+const { createScreenShare } = require("./lib/screen-share");
+const { createChatCommunity } = require("./lib/chat-community");
+const { createChatSearch } = require("./lib/chat-search");
+const { createNotifications } = require("./lib/notifications");
+const { createClassCalendar } = require("./lib/class-calendar");
+const { createGameLobbies } = require("./lib/game-lobbies");
+const { createSoundboard } = require("./lib/soundboard");
+const { directory: soundboardDirectory, clips: soundboardClips } = require("./lib/soundboard-catalog");
+const soundboardCatalog = new Map();
+for (const clip of soundboardClips) {
+  if (typeof clip.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(clip.id) ||
+      typeof clip.file !== "string" || !/^[a-z0-9-]+\.(?:mp3|wav|ogg)$/.test(clip.file) ||
+      typeof clip.name !== "string" || !clip.name.trim() || typeof clip.category !== "string" || !clip.category.trim() ||
+      soundboardCatalog.has(clip.id)) throw new Error("Ungültiger Eintrag im Soundboard-Katalog.");
+  soundboardCatalog.set(clip.id, clip);
+}
+
+const MEMBER_ROOM = "community:members";
+const GUEST_ROOM = "community:guests";
+const stunUrl = process.env.CUCURI_STUN_URL || "stun:stun.l.google.com:19302";
+const turnUrls = (process.env.CUCURI_TURN_URLS || "").split(",").map((url) => url.trim()).filter(Boolean);
+const turnSecret = process.env.CUCURI_TURN_SECRET;
+if (!/^stuns?:\S+$/.test(stunUrl) || turnUrls.some((url) => !/^turns?:\S+$/.test(url)) ||
+    (turnUrls.length > 0) !== Boolean(turnSecret)) throw new Error("Ungültige ICE-Konfiguration.");
+function voiceConfiguration() {
+  const iceServers = [{ urls: stunUrl }];
+  if (turnUrls.length) {
+    const username = `${Math.floor(Date.now() / 1000) + 3600}:cucuri-${randomBytes(12).toString("hex")}`;
+    const credential = createHmac("sha1", turnSecret).update(username).digest("base64");
+    iceServers.push({ urls: turnUrls, username, credential });
+  }
+  return { iceServers };
+}
+const guestEvents = new Set(["login", "loginWithToken", "register", "logout"]);
+const publicHandshakes = createRateLimit(120, MINUTE_MS);
+const publicPackets = createRateLimit(180, MINUTE_MS);
+const passwordAttempts = createRateLimit(60, MINUTE_MS);
+const sessionAttempts = createRateLimit(90, MINUTE_MS);
+const apiRequests = createRateLimit(180, MINUTE_MS);
+const logoutRevocations = new Map();
+const erasingAccounts = new Set();
+const adminId = process.env.CUCURI_ADMIN_USER_ID?.toLowerCase();
+if (adminId && !/^[a-f0-9]{24}$/.test(adminId)) throw new Error("CUCURI_ADMIN_USER_ID ist ungültig.");
+const isAdminId = (id) => Boolean(adminId && String(id) === adminId);
 
 // Passwort-Hashing: bcrypt, cost factor 12. isBcryptHash() erkennt,
 // ob ein gespeicherter Wert bereits ein Hash ist (für Lazy-Migration).
@@ -41,29 +98,25 @@ const REGISTER_WINDOW_MS = 60 * 60 * 1000;
 const RATE_MAP_MAX = 5000; // Deckel gegen Memory-Wachstum
 const loginFails = new Map(); // "ip|user" -> { count, until }
 const registerHits = new Map(); // ip -> { attempts: [ts], created: [ts] }
-function clientIp(socket) {
-  // Hinter Render steht ein Reverse-Proxy: handshake.address wäre sonst für
-  // ALLE User dieselbe Proxy-IP (ein globales Limit!). Render setzt
-  // x-forwarded-for mit der echten Client-IP (ganz links).
-  try {
-    const h = socket && socket.handshake;
-    const xff = h && h.headers && h.headers["x-forwarded-for"];
-    if (typeof xff === "string" && xff.length) {
-      const first = xff.split(",")[0].trim().slice(0, 64);
-      if (/^[0-9a-fA-F.:]+$/.test(first)) return first;
-    }
-    return (h && h.address) || "unknown";
-  } catch {
-    return "unknown";
+const pendingRegistrations = new Map();
+const loginInFlight = new Set();
+const timingHash = bcrypt.hashSync(randomBytes(24).toString("base64"), BCRYPT_ROUNDS);
+let nextRateSweep = 0;
+function clientIp(request) {
+  if (process.env.RENDER === "true") {
+    const forwarded = request.headers["x-forwarded-for"];
+    const closest = typeof forwarded === "string" ? forwarded.split(",").at(-1).trim() : "";
+    if (isIP(closest)) return closest;
   }
+  return request.socket.remoteAddress || "unknown";
 }
 // Abgelaufene Einträge + Überlauf entsorgen (kein Memory Leak).
 function sweepRateMaps() {
   const now = Date.now();
+  if (now < nextRateSweep && loginFails.size < RATE_MAP_MAX && registerHits.size < RATE_MAP_MAX) return;
+  nextRateSweep = now + MINUTE_MS;
   for (const [k, v] of loginFails) {
-    // Nur abgelaufene Cooldowns löschen — Zähler ohne Cooldown (until=0)
-    // müssen erhalten bleiben, sonst erreicht niemand je das Limit.
-    if (v.until !== 0 && v.until <= now) loginFails.delete(k);
+    if (v.until <= now) loginFails.delete(k);
   }
   for (const [k, e] of registerHits) {
     const attempts = (e.attempts || []).filter((t) => now - t < REGISTER_WINDOW_MS);
@@ -85,14 +138,16 @@ function loginRateKey(ip, username) {
 function isLoginBlocked(ip, username) {
   sweepRateMaps();
   const e = loginFails.get(loginRateKey(ip, username));
-  return !!e && e.until > Date.now();
+  return Boolean(e && e.count >= MAX_LOGIN_FAILS && e.until > Date.now());
 }
 function recordLoginFail(ip, username) {
   sweepRateMaps();
   const k = loginRateKey(ip, username);
-  const e = loginFails.get(k) || { count: 0, until: 0 };
+  const now = Date.now();
+  const previous = loginFails.get(k);
+  const e = previous?.until > now ? previous : { count: 0, until: now + LOGIN_COOLDOWN_MS };
   e.count += 1;
-  if (e.count >= MAX_LOGIN_FAILS) e.until = Date.now() + LOGIN_COOLDOWN_MS;
+  if (e.count >= MAX_LOGIN_FAILS) e.until = now + LOGIN_COOLDOWN_MS;
   loginFails.set(k, e);
 }
 function resetLoginFails(ip, username) {
@@ -112,7 +167,7 @@ function registerAllowed(ip) {
   sweepRateMaps();
   const e = registerEntry(ip);
   if (e.attempts.length >= MAX_REGISTER_ATTEMPTS_PER_HOUR) return false;
-  if (e.created.length >= MAX_REGISTER_PER_HOUR) return false;
+  if (e.created.length + (pendingRegistrations.get(ip) || 0) >= MAX_REGISTER_PER_HOUR) return false;
   e.attempts.push(Date.now());
   registerHits.set(ip, e);
   return true;
@@ -123,57 +178,190 @@ function registerCreated(ip) {
   registerHits.set(ip, e);
 }
 
-// Welt für alle eingeloggten User offen (gebannte User können sich ohnehin
-// nicht einloggen; worldJoin prüft den Bann zusätzlich noch einmal).
-const PUBLIC_WORLD_ENABLED = true;
-function isAdminUser(username) { return username === "Divo"; }
-function isWorldAllowed(username) {
-  // Test-Bypass strikt hinter Env abgesichert, Standard false.
-  if (process.env.ALLOW_TEST_BYPASS === "true" && username && username.startsWith("Tmp")) return true;
-  return PUBLIC_WORLD_ENABLED || isAdminUser(username);
-}
-
 const app = express();
 const server = http.createServer(app);
-// Production: keine Wildcard-Origin. Render-Domain via ENV CORS_ORIGIN konfigurierbar, lokal weiterhin "*" für Dev.
 const corsOriginEnv = process.env.CORS_ORIGIN || process.env.CORS_ALLOWED_ORIGIN;
-let corsOrigin;
-if (corsOriginEnv) {
-  const list = corsOriginEnv.split(",").map((s) => s.trim()).filter(Boolean);
-  corsOrigin = list.length === 1 ? list[0] : list;
-} else if (process.env.NODE_ENV === "production") {
-  corsOrigin = true; // reflect request origin (same-origin), keine Wildcard
-} else {
-  corsOrigin = "*"; // Development: localhost
+const allowedOrigins = new Set((corsOriginEnv || "").split(",").map((value) => value.trim()).filter(Boolean));
+const hosted = process.env.RENDER === "true";
+const hostProfile = hosted && (process.env.CUCURI_HOST_PROFILE || "production");
+let hostedDatabase;
+const hashSession = hosted || process.env.CUCURI_EXPIRE_SESSIONS_ON_RESTART === "true" ? processSessionHash() : hashToken;
+if (hosted) {
+  if (!process.env.MONGO_URI?.trim() || !adminId || !allowedOrigins.size) {
+    throw new Error("Render benötigt MONGO_URI, CUCURI_ADMIN_USER_ID und CORS_ORIGIN.");
+  }
+  for (const origin of allowedOrigins) {
+    let url;
+    try { url = new URL(origin); } catch { throw new Error("Ungültige Render-Origin."); }
+    if (url.protocol !== "https:" || url.origin !== origin) throw new Error("Render-Origin muss eine exakte HTTPS-Origin sein.");
+  }
+  hostedDatabase = hostedTarget(process.env.MONGO_URI, process.env.CUCURI_ATLAS_HOST, hostProfile).database;
+  mongoose.set("autoIndex", false);
+  mongoose.set("autoCreate", false);
 }
+function originAllowed(request) {
+  const origin = request.headers.origin;
+  if (!origin || allowedOrigins.has(origin)) return true;
+  if (hosted) return false;
+  try {
+    const url = new URL(origin);
+    return url.origin === origin && url.host === request.headers.host &&
+      (url.protocol === "https:" || (url.protocol === "http:" && process.env.NODE_ENV !== "production"));
+  } catch {
+    return false;
+  }
+}
+const gateAttempts = hostProfile === "staging" && createRateLimit(12, MINUTE_MS);
+const stagingGate = gateAttempts && createStagingGate(process.env.CUCURI_STAGING_GATE_PASSWORD,
+  { originAllowed, admit: (request) => gateAttempts(clientIp(request)) });
 const io = socketIo(server, {
-  cors: { origin: corsOrigin },
+  cors: (request, done) => done(null, { origin: originAllowed(request) }),
+  allowRequest: (request, done) => done(null, originAllowed(request) &&
+    (!stagingGate || Boolean(stagingGate.expiry(request))) && publicHandshakes(clientIp(request))),
+  maxHttpBufferSize: 32 * 1024,
 });
+if (stagingGate) io.engine.use((request, _response, next) => {
+  next(originAllowed(request) && stagingGate.expiry(request) ? undefined : new Error("Staging-Zugang erforderlich."));
+});
+const guestActivity = createGuestActivity((snapshot) => io.to(GUEST_ROOM).emit("guestActivity", snapshot));
 
-// Static
-app.use(express.static("public"));
-app.use(express.json());
+app.disable("x-powered-by");
+app.set("query parser", false);
+app.use((req, res, next) => {
+  const scripts = req.path === "/spiel.html" ? "script-src 'self' 'unsafe-inline'" : "script-src 'self'";
+  res.set({
+    "Content-Security-Policy": scripts + "; frame-ancestors 'none'; base-uri 'none'; object-src 'none'; form-action 'self'",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Permissions-Policy": "microphone=(self), camera=(), display-capture=(self)",
+  });
+  next();
+});
+if (stagingGate) app.use(stagingGate.middleware);
+app.use("/api", (req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  if (apiRequests(clientIp(req))) return next();
+  res.set({ "Cache-Control": "no-store", "Retry-After": "60" }).status(429).json({ error: "Zu viele Anfragen. Bitte kurz warten." });
+});
+app.get("/api/access", async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  if (hosted && !databaseInitialized) return res.status(503).json({ error: "Cucuri ist noch nicht bereit." });
+  try {
+    const { maintenance, message, endsAt, registration, features } = await controls.initialize();
+    const localDivoClaim = localDivoClaimEnabled && Boolean(await User.collection.findOne(
+      { _id: new mongoose.Types.ObjectId(adminId), username: "Divo", "localDivoClaim.expiresAt": { $gt: new Date() } },
+      { projection: { _id: 1 } },
+    ));
+    res.json({ maintenance, message, endsAt, registration, features, ...(localDivoClaim && { localDivoClaim }) });
+  } catch {
+    res.status(503).json({ error: "Cucuri ist gerade nicht erreichbar." });
+  }
+});
+app.use(async (req, res, next) => {
+  const route = req.path.toLowerCase();
+  const memberRoute = route === "/api/jugendwort" || route.startsWith("/api/jugendwort/");
+  const browserRoute = ["/", "/index.html", "/kalender", "/kalender/", "/games", "/games/", "/jugendwort", "/jugendwort/", "/jugendwort/index.html", "/spiel.html"].includes(route);
+  if (!memberRoute && !browserRoute) return next();
+  try {
+    const settings = await controls.initialize();
+    if (!settings.maintenance) return next();
+    if (memberRoute) {
+      if (isAdminId((await bearerAccount(req))?._id)) return next();
+      return res.status(503).json({ error: "Wartungsmodus aktiv." });
+    }
+    if (["/", "/index.html"].includes(route) && new URL(req.originalUrl, "http://localhost").searchParams.get("access") === "admin") return next();
+    if (await adminViewAccount(req)) return next();
+    return res.redirect("/maintenance.html");
+  } catch {
+    if (browserRoute) return next();
+    res.status(503).json({ error: "Cucuri ist gerade nicht erreichbar." });
+  }
+});
+const publicFiles = new Set([
+  "/", "/index.html", "/favicon.png", "/script.js", "/session.js", "/style.css", "/colors.css",
+  "/spiel.html", "/impressum.html", "/datenschutz.html", "/legal.css", "/Jugendwort", "/Jugendwort/",
+  "/Jugendwort/index.html", "/Jugendwort/jw-style.css", "/Jugendwort/jw-script.js",
+  "/maintenance.html", "/moderation.js", "/screen-share.js", "/community-chat.js", "/community-search.js",
+  "/community-notifications.js", "/class-calendar.js", "/calendar-import.js", "/calendar.css", "/community-games.js", "/games.css", "/soundboard.js", "/soundboard.css", "/community.css",
+]);
+app.get(/^\/kalender\/?$/, (_req, res) => res.sendFile("index.html", { root: "public" }));
+app.get(/^\/games\/?$/, (_req, res) => res.sendFile("index.html", { root: "public" }));
+app.get("/audio/soundboard/:sound", (req, res, next) => {
+  const clip = soundboardCatalog.get(req.params.sound);
+  if (!clip) return next();
+  res.sendFile(clip.file, { root: soundboardDirectory, maxAge: "1h" }, (error) => {
+    if (error?.status === 404) next();
+    else if (error && error.code !== "ECONNABORTED") next(error);
+  });
+});
+const servePublic = express.static("public");
+app.use((req, res, next) => {
+  if (!req.path.toLowerCase().startsWith("/audio/soundboard/") && (publicFiles.has(req.path) ||
+      /^\/(?:fonts\/[\w-]+\.woff2|audio\/\w+\/[\w-]+\.wav|game-assets\/[a-z]+\.(?:svg|wav))$/.test(req.path))) {
+    return servePublic(req, res, next);
+  }
+  next();
+});
+app.use(express.json({ limit: "8kb", inflate: false }));
+let databaseInitialized = false;
+app.get("/healthz", (_req, res) => {
+  const ready = databaseInitialized && mongoose.connection.readyState === 1;
+  res.set("Cache-Control", "no-store").status(ready ? 200 : 503).json({ ready });
+});
 
 // ===== MongoDB-Verbindung (Atlas + Mongoose) =====
 
-const MONGO_URI = process.env.MONGO_URI;
+const MONGO_URI = atlasPreview?.uri || process.env.MONGO_URI;
+const localDivoClaimEnabled = Boolean(adminId && process.env.CUCURI_LOCAL_DIVO_CLAIM === "true" &&
+  process.env.RENDER !== "true" && process.env.HOST === "127.0.0.1" &&
+  /^mongodb:\/\/127\.0\.0\.1:\d+\/cucuri_staging_[a-z0-9_]+$/.test(MONGO_URI || ""));
+function isLocalMongoUri(uri) {
+  try {
+    const url = new URL(uri);
+    return url.protocol === "mongodb:" && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  } catch {
+    return false;
+  }
+}
 
 if (!MONGO_URI) {
   console.error(
     "❌ KRITISCHER FEHLER: MONGO_URI wurde nicht gefunden! Prüfe deine .env.",
   );
+} else if (!atlasPreview && process.env.RENDER !== "true" && !isLocalMongoUri(MONGO_URI)) {
+  console.error("MongoDB-Start gesperrt: Lokale Ausführung benötigt eine Loopback-Datenbank.");
 } else {
-  console.log("⏳ Verbinde mit MongoDB Atlas...");
-  mongoose
-    .connect(MONGO_URI)
-    .then(async () => {
+  async function connectMongo() {
+    try {
+      await mongoose.connect(MONGO_URI, { serverSelectionTimeoutMS: 5000, socketTimeoutMS: 10000, maxPoolSize: 20,
+        ...(hosted && { dbName: hostedDatabase, tls: true, autoCreate: false, autoIndex: false }),
+        ...atlasPreview?.options });
+      if (hosted) {
+        if (!await verifyFreshAdmin(mongoose.connection.db, hostProfile, adminId)) {
+          throw new Error("Fresh-Start-Administrator nicht verifiziert.");
+        }
+        for (const model of [User, Message, VoiceRoom]) {
+          await model.createCollection().catch((error) => { if (error.code !== 48) throw error; });
+          await model.createIndexes();
+        }
+      }
+      await Promise.all([
+        controls.initialize(), User.init(), Message.init(), adminCenter.init(), notifications.init(), calendar.init(),
+        controls.invites.createIndex({ hash: 1 }, { unique: true }),
+        controls.reports.createIndex({ messageId: 1, reporter: 1 }, { unique: true }),
+        youthPoll.finalizeIfDue(), initDefaultVoiceRooms(),
+      ]);
+      databaseInitialized = true;
       console.log("✅ Erfolgreich mit MongoDB verbunden!");
-      await initDefaultVoiceRooms();
-      await refreshCityStatusCache();
-    })
-    .catch((err) => {
-      console.error("❌ MongoDB Verbindungsfehler:", err.message);
-    });
+      setInterval(finishYouthPoll, 15_000).unref();
+      startCalendarReminders();
+    } catch (err) {
+      console.error("❌ MongoDB Verbindungsfehler:", err.name);
+      setTimeout(connectMongo, 5000).unref();
+    }
+  }
+  console.log("⏳ Verbinde mit MongoDB...");
+  void connectMongo();
 }
 
 // ===== Schemas und Modelle =====
@@ -181,89 +369,97 @@ if (!MONGO_URI) {
 const userSchema = new mongoose.Schema({
   username: { type: String, required: true, unique: true },
   password: { type: String, required: true },
+  approvalPending: Boolean,
   isBanned: { type: Boolean, default: false },
-  jugendwortChoice: { type: String, default: null },
-  authToken: { type: String, default: null }, // "Dieses Gerät merken"
+  bannedUntil: Date,
+  banReason: String,
+  chatBlockedUntil: Date,
+  voiceBlockedUntil: Date,
+  soundboardDisabled: { type: Boolean, default: false },
+  soundboardFavorites: { type: [String], default: [] },
+  soundboardPreferencesVersion: { type: Number, default: 0 },
+  blockedUsers: { type: [mongoose.Schema.Types.ObjectId], select: false, default: undefined },
+  authToken: { type: String, select: false }, // Altbestand wird nur noch entfernt
+  authTokenHash: { type: String, index: { sparse: true }, select: false },
+  authExpiresAt: Date,
   bio: { type: String, default: "" },
   color: { type: String, default: null },
   avatar: { type: String, default: null },
-  coins: { type: Number, default: 100 },
   xp: { type: Number, default: 0 },
-  hunger: { type: Number, default: 100 },
-  hungerUpdatedAt: { type: Date, default: Date.now },
-  bitten: { type: Boolean, default: false }, // Zombie-Biss: grün bis wieder gegessen
-  inventory: { type: [{ _id: false, id: String, qty: Number }], default: [] },
-  lastWorldPos: { type: { _id: false, x: Number, y: Number, room: String, zone: String, floor: Number }, default: undefined },
+  xpLastChatAt: Date,
+  xpLastPassiveAward: { type: String, select: false },
+  xpNotices: {
+    type: [{ _id: mongoose.Schema.Types.ObjectId, kind: String, subject: String, level: Number, timestamp: String }],
+    default: undefined,
+    select: false,
+  },
+  showUserLevels: { type: Boolean, default: false },
 });
+userSchema.index({ "xpNotices._id": 1 }, { sparse: true });
 const User = mongoose.models.User || mongoose.model("User", userSchema);
 
+async function bearerAccount(req) {
+  if (!databaseInitialized || mongoose.connection.readyState !== 1) return null;
+  const match = /^Bearer ([a-f0-9]{64})$/i.exec(req.get("Authorization") || "");
+  if (!match) return null;
+  const hash = hashSession(match[1]);
+  if (logoutRevocations.has(hash)) return null;
+  const account = await User.findOne(validSessionFilter(hash), "_id").lean();
+  return logoutRevocations.has(hash) || erasingAccounts.has(String(account?._id)) ? null : account;
+}
+async function adminViewAccount(req) {
+  const field = (req.get("Cookie") || "").split(";").map((part) => part.trim())
+    .find((part) => part.startsWith(adminViewCookie + "="));
+  const token = field?.slice(adminViewCookie.length + 1);
+  if (!TOKEN_FORMAT.test(token || "")) return null;
+  const account = await bearerAccount({ get: () => "Bearer " + token });
+  return isAdminId(account?._id) ? account : null;
+}
+
 const messageSchema = new mongoose.Schema({
+  kind: { type: String, enum: ["levelUp", "announcement"] },
+  subject: String,
+  level: Number,
   username: String,
   msg: String,
   timestamp: String,
   avatar: { type: String, default: null },
   color: { type: String, default: null },
+  authorId: { type: mongoose.Schema.Types.ObjectId, select: false, index: { sparse: true } },
+  replyTo: { type: mongoose.Schema.Types.ObjectId, select: false },
+  mentions: { type: [mongoose.Schema.Types.ObjectId], select: false, default: undefined },
+  reactions: { type: [{ _id: false, user: mongoose.Schema.Types.ObjectId, emoji: String }], select: false, default: undefined },
+  reactionRevision: Number,
+  editedAt: Date,
+  pinnedAt: Date,
 });
+messageSchema.index({ msg: "text" }, { name: "community_chat_text", default_language: "none" });
+messageSchema.index({ username: 1, _id: -1 }, { name: "community_chat_author" });
 const Message =
   mongoose.models.Message || mongoose.model("Message", messageSchema);
 
 const voiceRoomSchema = new mongoose.Schema({
+  soundboardDisabled: { type: Boolean, default: false },
   name: { type: String, required: true },
   createdBy: String,
   createdAt: { type: Date, default: Date.now },
   isDefault: { type: Boolean, default: false },
+  locked: { type: Boolean, default: false },
 });
 const VoiceRoom =
   mongoose.models.VoiceRoom || mongoose.model("VoiceRoom", voiceRoomSchema);
-
-// ===== City-State (persistente Social-World, MongoDB) =====
-const cityStateSchema = new mongoose.Schema({
-  projectId: { type: String, required: true, unique: true },
-  total: { type: Number, default: 0 },
-  status: { type: String, default: "open" }, // open | completed
-  contributions: { type: [{ _id: false, user: String, amount: Number }], default: [] },
-  updatedAt: { type: Date, default: Date.now },
+const controls = createCommunityControls(mongoose.connection, {
+  localOpenRegistration: !hosted && isLocalMongoUri(MONGO_URI) && process.env.CUCURI_LOCAL_OPEN_REGISTRATION === "true",
+  approvalOnly: hosted,
 });
-const CityState =
-  mongoose.models.CityState || mongoose.model("CityState", cityStateSchema);
 
 // ===== Profil-Whitelists (Avatar + Farbe) =====
 const ALLOWED_AVATARS = ["😀", "😎", "🤖", "👾", "🐱", "🦊", "🐼", "🚀", "⭐", "🎮", "🎧", "💜"];
 const ALLOWED_COLORS = ["#79dce8", "#ffd166", "#ff8fa3", "#95d5b2", "#b8a9ff", "#ffa36b", "#7dd3fc", "#f472b6"];
 
-// ===== Economy: Shops, Items, Jobs, City-Projekte (server-autoritativ) =====
-const SHOPS = {
-  market: {
-    name: "Mini-Markt",
-    items: [
-      { id: "snack", name: "Snack", price: 20 },
-      { id: "tool", name: "Werkzeug", price: 40 },
-      { id: "flower", name: "Deko-Blume", price: 60 },
-    ],
-  },
-  fridge: {
-    name: "Kühlschrank",
-    items: [
-      { id: "water", name: "Wasser", price: 10 },
-      { id: "coffee", name: "Kaffee", price: 15 },
-    ],
-  },
-  cafe: {
-    name: "Café",
-    items: [
-      { id: "cake", name: "Kuchen", price: 25 },
-      { id: "cocoa", name: "Kakao", price: 20 },
-    ],
-  },
-};
-const ITEM_CATALOG = {};
-for (const shop of Object.values(SHOPS)) {
-  for (const item of shop.items) ITEM_CATALOG[item.id] = { name: item.name, price: item.price };
-}
-
 // ===== Ränge (Metall) + XP/Level (server-autoritativ) =====
 // 150 XP = 1 Level. Rang hängt am Level: Bronze ab 1, Silber ab 5, Gold ab 10,
-// Platin ab 15, Diamant ab 20. Höhere Ränge schalten bessere Jobs frei.
+// Platin ab 15, Diamant ab 20.
 // Divo (Admin) hat einen eigenen Rang ÜBER Diamant — unabhängig von XP.
 const RANKS = [
   { id: "bronze", name: "Bronze", minLevel: 1, color: "#e8a06b" },
@@ -283,14 +479,15 @@ function rankIndexFromLevel(level) {
   return idx;
 }
 function rankFromLevel(level) { return RANKS[rankIndexFromLevel(level)]; }
-function progressionPayload(xp, username) {
+function progressionPayload(xp, userId) {
   const level = levelFromXp(xp);
-  if (username === "Divo") {
+  if (isAdminId(userId)) {
+    const syntheticAdmin = atlasPreview || hostProfile === "staging";
     return {
       xp: Math.max(0, xp || 0),
       level,
-      rankId: DIVO_RANK.id,
-      rankName: DIVO_RANK.name,
+      rankId: syntheticAdmin ? "atlas-test-admin" : DIVO_RANK.id,
+      rankName: atlasPreview ? "Atlas-Testadmin" : syntheticAdmin ? "Staging-Testadmin" : DIVO_RANK.name,
       rankColor: DIVO_RANK.color,
       nextLevelXp: level * XP_PER_LEVEL,
       nextRank: null,
@@ -309,459 +506,272 @@ function progressionPayload(xp, username) {
   };
 }
 
-// ===== Welt-Zonen/Räume (Spiegel der Client-Karte, für worldMove-Validierung) =====
-// Zone = Karten-Ebene (Stadt draußen + ein Innenraum pro Gebäude), Room = Voice-Gruppe.
-const WORLD_ZONES = ["city", "cityhall", "post", "gaming", "chill", "shop", "cafe", "villa"];
-const WORLD_ROOMS = ["city", "cityhall", "post", "gaming", "chill", "shop", "cafe", "villa_living", "villa_studio"];
+// ===== XP-Verwaltung und Live-Updates =====
+const xpWrites = new Map();
 
-// ===== Jobs: datengetrieben, mit Rang-Gates + XP. Ziele = Punktpositionen =====
-// (Zone/Room/Koordinaten entsprechen der Client-Karte in public/script.js).
-const JOB_SPOTS = {
-  city_center:   { room: "city", zone: "city", x: 820, y: 610, label: "Brunnen" },
-  city_hall:     { room: "city", zone: "city", x: 240, y: 465, label: "Rathaus-Treppe" },
-  post_out:      { room: "city", zone: "city", x: 590, y: 465, label: "Post-Eingang" },
-  market_out:    { room: "city", zone: "city", x: 220, y: 548, label: "Markt-Eingang" },
-  park_north:    { room: "city", zone: "city", x: 1450, y: 640, label: "Parkbäume" },
-  park_pond:     { room: "city", zone: "city", x: 1500, y: 730, label: "Parkteich" },
-  park_south:    { room: "city", zone: "city", x: 1520, y: 900, label: "Parkwiese" },
-  post_counter:  { room: "post", zone: "post", x: 900, y: 230, label: "Post-Theke" },
-  market_counter:{ room: "shop", zone: "shop", x: 790, y: 640, label: "Markt-Theke" },
-  gaming_tv:     { room: "gaming", zone: "gaming", x: 1300, y: 210, label: "Gaming-TVs" },
-  gaming_arcade: { room: "gaming", zone: "gaming", x: 1220, y: 360, label: "Arcade-Ecke" },
-  cafe_counter:  { room: "cafe", zone: "cafe", x: 1240, y: 655, label: "Café-Tresen" },
-  cafe_table:    { room: "cafe", zone: "cafe", x: 1150, y: 810, label: "Café-Tisch" },
-  studio_desk:   { room: "villa_studio", zone: "villa", x: 1060, y: 220, label: "Mischpult" },
-  studio_speaker:{ room: "villa_studio", zone: "villa", x: 990, y: 410, label: "Studio-Boxen" },
-};
-const JOBS = [
-  {
-    id: "delivery", name: "Paketbote", minRank: 0,
-    desc: "Trage Pakete durch die Stadt — zur Post-Theke, zum Markt oder zu Zielen draußen.",
-    reward: 40, xp: 30, minSeconds: 10,
-    spots: ["post_counter", "market_counter", "city_center", "city_hall", "post_out", "market_out"],
-  },
-  {
-    id: "gardener", name: "Stadtgärtner", minRank: 1,
-    desc: "Versorge den Park: Teich, Bäume und Wiese brauchen Pflege.",
-    reward: 55, xp: 40, minSeconds: 12,
-    spots: ["park_pond", "park_north", "park_south", "city_center"],
-  },
-  {
-    id: "technician", name: "Techniker", minRank: 2,
-    desc: "Repariere TVs in der Gaming-Halle und das Mischpult im Studio.",
-    reward: 75, xp: 55, minSeconds: 14,
-    spots: ["gaming_tv", "gaming_arcade", "studio_desk"],
-  },
-  {
-    id: "barista", name: "Barista", minRank: 2, needsBuilding: "cafe",
-    desc: "Serviere Kuchen und Kakao im Café (erst verfügbar, wenn die Stadt es gebaut hat).",
-    reward: 80, xp: 60, minSeconds: 14,
-    spots: ["cafe_counter", "cafe_table"],
-  },
-  {
-    id: "dj", name: "DJ", minRank: 3,
-    desc: "Lege im Villa-Studio auf — nur Profis kommen an die Boxen.",
-    reward: 100, xp: 80, minSeconds: 16,
-    spots: ["studio_desk", "studio_speaker"],
-  },
-];
-// Bauprojekte: Café im Süden der Stadt, Spenden über das Rathaus.
-const CITY_PROJECTS = [
-  {
-    id: "cafe",
-    name: "Café",
-    desc: "Gemütliches Café an der Hauptstraße — bei 500 Coins fertig gebaut.",
-    cost: 500,
-  },
-];
-// Laufende Jobs pro Username (kein Doppel-Job, keine Doppel-Auszahlung)
-const activeJobs = new Map(); // username -> { jobId, spotId, reward, xp, startedAt, ...spot }
+function updateXp(id, action, amount, { chatAt, passiveKey } = {}) {
+  const key = String(id);
+  const previous = xpWrites.get(key) || Promise.resolve();
+  const pending = previous.catch(() => {}).then(() => saveXp(id, action, amount, passiveKey, chatAt));
+  xpWrites.set(key, pending);
+  const cleanup = () => { if (xpWrites.get(key) === pending) xpWrites.delete(key); };
+  pending.then(cleanup, cleanup);
+  return pending;
+}
 
-function isValidAmount(n) {
-  return Number.isInteger(n) && n > 0 && n <= 1000000;
-}
-async function getBalance(username) {
-  const u = await User.findOne({ username }, "coins").lean();
-  return u ? u.coins || 0 : 0;
-}
-async function earnCoins(username, amount, reason) {
-  if (!isValidAmount(amount)) throw new Error("Ungültiger Betrag.");
-  const u = await User.findOneAndUpdate(
-    { username },
-    { $inc: { coins: amount } },
-    { new: true, projection: { coins: 1 } },
-  ).lean();
-  if (!u) throw new Error("User nicht gefunden.");
-  return u.coins || 0;
-}
-async function spendCoins(username, amount, reason) {
-  if (!isValidAmount(amount)) return { ok: false, message: "Ungültiger Betrag." };
-  const u = await User.findOneAndUpdate(
-    { username, coins: { $gte: amount } },
-    { $inc: { coins: -amount } },
-    { new: true, projection: { coins: 1 } },
-  ).lean();
-  if (!u) return { ok: false, message: "Nicht genug Coins." };
-  return { ok: true, balance: u.coins || 0 };
-}
-async function addInventory(username, itemId, qty) {
-  const user = await User.findOne({ username });
-  if (!user) throw new Error("User nicht gefunden.");
-  if (!Array.isArray(user.inventory)) user.inventory = [];
-  const line = user.inventory.find((l) => l.id === itemId);
-  if (line) line.qty = (line.qty || 0) + qty;
-  else user.inventory.push({ id: itemId, qty });
-  await user.save();
-}
-async function economyPayload(username) {
-  const u = await User.findOne({ username }, "coins inventory").lean();
-  if (!u) return null;
-  return {
-    balance: u.coins || 0,
-    inventory: (u.inventory || []).map((l) => ({
-      id: l.id,
-      name: (ITEM_CATALOG[l.id] || {}).name || l.id,
-      qty: l.qty || 0,
-    })),
+async function saveXp(id, action, amount, passiveKey, chatAt) {
+  const change = action === "remove" ? -amount : amount;
+  const next = action === "set" ? amount : { $max: [0, { $add: [{ $ifNull: ["$xp", 0] }, change] }] };
+  const filter = { _id: id };
+  const fields = { xp: next };
+  if (passiveKey || chatAt) filter.$and = [blockFilter()];
+  if (passiveKey) {
+    filter.xpLastPassiveAward = { $ne: passiveKey };
+    fields.xpLastPassiveAward = passiveKey;
+  }
+  if (chatAt) {
+    filter.$or = [{ xpLastChatAt: null }, { xpLastChatAt: { $lte: new Date(chatAt.getTime() - MINUTE_MS) } }];
+    fields.xpLastChatAt = chatAt;
+  }
+  const levelIndex = (xp) => ({ $floor: { $divide: [{ $max: [0, xp] }, XP_PER_LEVEL] } });
+  const levelBefore = levelIndex({ $ifNull: ["$xp", 0] });
+  const levelAfter = levelIndex(next);
+  const notice = {
+    _id: new mongoose.Types.ObjectId(),
+    kind: "levelUp",
+    subject: "$username",
+    level: { $add: [levelAfter, 1] },
+    timestamp: chatTime(),
   };
-}
-async function emitEconomy(socket, username) {
-  try {
-    const data = await economyPayload(username);
-    if (data) socket.emit("economyData", data);
-  } catch (err) {
-    console.error("economyData Fehler:", err.message);
-  }
-}
-
-// ===== XP / Level / Rang: vergeben, live an alle Sockets + Welt-Nametags =====
-async function awardXp(username, amount) {
-  if (!Number.isFinite(amount) || amount === 0) return null;
-  const prevDoc = await User.findOne({ username }, "xp").lean();
-  const prevLevel = levelFromXp(prevDoc?.xp || 0);
-  const u = await User.findOneAndUpdate(
-    { username },
-    { $inc: { xp: amount } },
-    { new: true, projection: "xp" },
-  ).lean();
-  if (!u) return null;
-  return pushProgression(username, u.xp || 0, prevLevel);
-}
-async function setXp(username, amount) {
-  const value = Math.max(0, Math.min(1000000, Math.floor(amount)));
-  const prevDoc = await User.findOne({ username }, "xp").lean();
-  const prevLevel = levelFromXp(prevDoc?.xp || 0);
-  const u = await User.findOneAndUpdate(
-    { username },
-    { $set: { xp: value } },
-    { new: true, projection: "xp" },
-  ).lean();
-  if (!u) return null;
-  return pushProgression(username, u.xp || 0, prevLevel);
-}
-function pushProgression(username, xp, prevLevel) {
-  const data = progressionPayload(xp, username);
-  const leveledUp = data.level > prevLevel;
-  for (const [sid, uname] of sessions) {
-    if (uname !== username) continue;
-    const s = io.sockets.sockets.get(sid);
-    if (!s) continue;
-    s.data.prog = data;
-    s.emit("xpUpdate", { ...data, leveledUp });
-  }
-  // Welt-Nametags aktuell halten (Rang sichtbar für alle)
-  let changed = false;
-  for (const rec of worldUsers.values()) {
-    if (rec.username !== username) continue;
-    rec.level = data.level;
-    rec.rankName = data.rankName;
-    rec.rankColor = data.rankColor;
-    changed = true;
-  }
-  if (changed) broadcastWorld();
-  return { ...data, leveledUp };
-}
-function cityLevel(completedCount) {
-  return 1 + completedCount;
-}
-async function cityPayload(username) {
-  const states = await CityState.find({}).lean();
-  const byId = {};
-  for (const s of states) byId[s.projectId] = s;
-  const projects = CITY_PROJECTS.map((p) => {
-    const st = byId[p.id] || { total: 0, status: "open", contributions: [] };
-    const mine = (st.contributions || []).filter((c) => c.user === username).reduce((s, c) => s + (c.amount || 0), 0);
-    return { id: p.id, name: p.name, desc: p.desc, cost: p.cost, total: st.total || 0, status: st.status || "open", mine };
-  });
-  const completed = projects.filter((p) => p.status === "completed").map((p) => p.id);
-  const next = projects.find((p) => p.status !== "completed");
-  return {
-    level: cityLevel(completed.length),
-    goal: next ? `${next.name} bauen (${next.total} / ${next.cost} 🪙)` : "Mehr Projekte bald",
-    projects,
-    buildings: completed,
+  fields.xpNotices = {
+    $cond: [
+      { $gt: [levelAfter, levelBefore] },
+      { $concatArrays: [{ $ifNull: ["$xpNotices", []] }, [notice]] },
+      { $ifNull: ["$xpNotices", "$$REMOVE"] },
+    ],
   };
-}
-async function broadcastCity() {
-  try {
-    const sockets = await io.fetchSockets();
-    for (const s of sockets) {
-      const name = sessions.get(s.id);
-      if (!name) continue;
-      try {
-        s.emit("cityData", await cityPayload(name));
-      } catch (err) {
-        console.error("cityData Broadcast Fehler:", err.message);
-      }
+  const previous = await User.findOneAndUpdate(
+    filter,
+    [{ $set: fields }],
+    { projection: "xp username", returnDocument: "before", updatePipeline: true },
+  ).lean();
+  if (!previous) return null;
+
+  const oldXp = previous.xp || 0;
+  const xp = action === "set" ? amount : Math.max(0, oldXp + change);
+  const data = progressionPayload(xp, id);
+  const oldLevel = levelFromXp(oldXp);
+  const leveledUp = data.level > oldLevel;
+  const sockets = accountSockets(id);
+  const soundSocket = leveledUp ? sockets.at(-1) : null;
+  for (const socket of sockets) {
+    socket.emit("xpUpdate", { ...data, leveledUp, playLevelUp: socket === soundSocket });
+  }
+  if (leveledUp) void publishLevelNotices();
+  if (data.level !== oldLevel) {
+    broadcastUserList();
+    for (const roomId of new Set(sockets.map((socket) => socket.data.voiceRoomId).filter(Boolean))) {
+      broadcastVoicePresence(roomId);
     }
-  } catch (err) {
-    console.error("broadcastCity Fehler:", err.message);
   }
+  return data;
 }
-function saveWorldPos(socket) {
-  try {
-    const username = sessions.get(socket.id);
-    const rec = worldUsers.get(socket.id);
-    if (!username || !rec) return;
-    const pos = { x: Math.round(rec.x), y: Math.round(rec.y), room: rec.room, zone: rec.zone || "city", floor: rec.floor || 0 };
-    User.updateOne({ username }, { $set: { lastWorldPos: pos } }).catch((err) =>
-      console.error("lastWorldPos Fehler:", err.message),
-    );
-  } catch (err) {
-    console.error("saveWorldPos Fehler:", err.message);
-  }
-}
+
 
 // ===== In-Memory Sessions / Voice-Tracking =====
 
 const sessions = new Map(); // socket.id -> username
 const voiceRoomsUsers = new Map(); // roomId -> Set(socket.id)
-const WORLD_W = 1600, WORLD_H = 1000;
-const worldUsers = new Map(); // socket.id -> {username,x,y,room,zone,floor,seat,avatar,color,banned,tempBanned,level,rankName,rankColor}
-let lastWorldBroadcast = 0;
+const sessionWrites = new Map();
 
-function broadcastWorld() {
+function withSessionWrite(userId, write) {
+  const key = String(userId);
+  const pending = (sessionWrites.get(key) || Promise.resolve()).catch(() => {}).then(write);
+  sessionWrites.set(key, pending);
+  const cleanup = () => { if (sessionWrites.get(key) === pending) sessionWrites.delete(key); };
+  pending.then(cleanup, cleanup);
+  return pending;
+}
+
+function sameMember(socket, member) {
+  return Boolean(member && socket.connected && socket.data.member === member && !erasingAccounts.has(member.userId));
+}
+
+function memberReply(socket) {
+  const member = socket.data.member;
+  return (event, ...args) => {
+    if (sameMember(socket, member) && member.expiresAt.getTime() > Date.now()) socket.emit(event, ...args);
+  };
+}
+
+function returnToGuest(socket, notify = true) {
+  socket.data.authAttempt++;
+  clearTimeout(socket.data.sessionExpiryTimer);
+  delete socket.data.sessionExpiryTimer;
+  socket.leave(MEMBER_ROOM);
+  sessions.delete(socket.id);
+  delete socket.data.member;
+  delete socket.data.userId;
+  delete socket.data.blocks;
+  delete socket.data.blockedIds;
+  leaveVoiceRoom(socket);
+  if (notify && socket.connected) {
+    socket.join(GUEST_ROOM);
+    socket.emit("guestSession");
+    socket.emit("guestActivity", guestActivity.snapshot());
+  }
+  syncActivityXp();
+}
+
+async function adminAuthorized(socket) {
+  const member = socket.data.member;
+  if (!member || !isAdminId(member.userId) || logoutRevocations.has(member.hash)) return false;
   try {
-    io.emit("worldPresence", {
-      users: Array.from(worldUsers.entries()).map(([socketId, u]) => ({ socketId, ...u })),
+    const active = await User.exists({ _id: member.userId, ...validSessionFilter(member.hash) });
+    return Boolean(active && sameMember(socket, member) && !logoutRevocations.has(member.hash));
+  } catch {
+    return false;
+  }
+}
+
+async function persistRevocation(hash, entry) {
+  if (entry.pending) return false;
+  entry.pending = true;
+  try {
+    await withSessionWrite(entry.userId, () => User.updateOne({ _id: entry.userId, authTokenHash: hash }, revokeSession));
+    logoutRevocations.delete(hash);
+    return true;
+  } catch (err) {
+    console.error("Sitzungswiderruf wird wiederholt:", err.name);
+    return false;
+  } finally {
+    entry.pending = false;
+  }
+}
+
+let validatingSessions = false;
+async function validateMemberSessions() {
+  if (validatingSessions) return;
+  validatingSessions = true;
+  try {
+    const now = new Date();
+    for (const [hash, entry] of logoutRevocations) {
+      if (entry.expiresAt <= now) logoutRevocations.delete(hash);
+      else void persistRevocation(hash, entry);
+    }
+    await recheckMemberSessions(now);
+  } finally {
+    validatingSessions = false;
+  }
+}
+
+async function recheckMemberSessions(now) {
+  const active = [...io.sockets.sockets.values()].flatMap((socket) =>
+    socket.data.member ? [{ socket, member: socket.data.member }] : []);
+  if (!active.length) return;
+  let valid = new Map();
+  try {
+    const accounts = await User.find({ _id: { $in: [...new Set(active.map(({ member }) => member.userId))] },
+      ...blockFilter(), authExpiresAt: { $gt: now } }).select("+authTokenHash authExpiresAt").lean();
+    valid = new Map(accounts.map((account) => [String(account._id), account.authTokenHash]));
+  } catch (err) {
+    console.error("Sitzungen konnten nicht verifiziert werden:", err.name);
+  }
+  let changed = false;
+  for (const { socket, member } of active) {
+    if (sameMember(socket, member) && (valid.get(member.userId) !== member.hash || logoutRevocations.has(member.hash))) {
+      returnToGuest(socket);
+      changed = true;
+    }
+  }
+  if (changed) broadcastUserList();
+}
+
+setInterval(validateMemberSessions, 15_000).unref();
+
+function accountSockets(id) {
+  const key = String(id);
+  return [...io.sockets.sockets.values()].filter((socket) => socket.data.userId === key);
+}
+
+function activityAccount(socketId) {
+  const socket = io.sockets.sockets.get(socketId);
+  return socket?.connected && socket.data.member ? socket.data.userId : undefined;
+}
+
+const activityXp = createActivityXp({
+  now: () => performance.now(),
+  award: (id, xp, passiveKey) => updateXp(id, "add", xp, { passiveKey }),
+});
+
+function reportActivityError(err) { console.error("Aktivitäts-XP konnten nicht gespeichert werden:", err.name); }
+
+function syncActivityXp() {
+  const online = new Set(Array.from(sessions.keys(), activityAccount).filter(Boolean));
+  const voice = new Set();
+  for (const members of voiceRoomsUsers.values()) {
+    const accounts = new Set(Array.from(members, activityAccount).filter(Boolean));
+    if (accounts.size >= 2) for (const id of accounts) voice.add(id);
+  }
+  activityXp.sync(online, voice).catch(reportActivityError);
+}
+
+setInterval(() => activityXp.tick().catch(reportActivityError), 5000).unref();
+
+function chatTime() {
+  return new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Berlin" });
+}
+
+async function trimChatHistory() {
+  const boundary = await Message.findOne({}, "_id").sort({ _id: -1 }).skip(99).lean();
+  if (boundary) await Message.deleteMany({ _id: { $lt: boundary._id } });
+}
+
+let publishingNotices = false;
+let noticeWrites = Promise.resolve();
+function withNoticeWrites(write) {
+  const pending = noticeWrites.then(write);
+  noticeWrites = pending.catch(() => {});
+  return pending;
+}
+
+async function publishLevelNotices() {
+  if (publishingNotices || mongoose.connection.readyState !== 1) return;
+  publishingNotices = true;
+  try {
+    await withNoticeWrites(async () => {
+      const accounts = await User.find({ "xpNotices._id": { $exists: true } }, "xpNotices").limit(100).lean();
+      for (const account of accounts) {
+        for (const notice of account.xpNotices) {
+          const { _id, ...data } = notice;
+          const result = await Message.updateOne({ _id }, { $setOnInsert: data }, { upsert: true });
+          if (result.upsertedCount) io.to(MEMBER_ROOM).emit("chatNotice", notice);
+          void notifications.notify(String(account._id), "levelUp", String(_id));
+          await User.updateOne({ _id: account._id }, { $pull: { xpNotices: { _id } } });
+        }
+      }
+      if (accounts.length) await trimChatHistory();
     });
   } catch (err) {
-    console.error("Fehler bei worldPresence:", err.message);
+    console.error("Levelaufstieg wird erneut zugestellt:", err.name);
+  } finally {
+    publishingNotices = false;
   }
 }
-
-function broadcastWorldThrottled() {
-  const now = Date.now();
-  if (now - lastWorldBroadcast < 150) return;
-  lastWorldBroadcast = now;
-  broadcastWorld();
-}
-
-function leaveWorld(socket) {
-  saveWorldPos(socket);
-  if (worldUsers.delete(socket.id)) broadcastWorld();
-}
-
-// ===== Hunger (server-autoritativ, lazy Decay) =====
-// 100 → 0 in ~45 Minuten. Bei 0 läuft man deutlich langsamer. Essen (Inventar)
-// füllt den Balken; nach einem Zombie-Biss ist er auf 0 und man bleibt grün,
-// bis man sich wieder auf über 50 aufgefüllt hat.
-const HUNGER_RATE_PER_SEC = 100 / (45 * 60);
-const EDIBLE = { snack: 30, water: 15, coffee: 20, cake: 40, cocoa: 25 };
-const hungerCache = new Map(); // username -> { v, at } (RAM, Persistenz bei wichtigen Momenten)
-function decayedHunger(doc) {
-  if (!doc) return 100;
-  const base = typeof doc.hunger === "number" ? doc.hunger : 100;
-  const at = doc.hungerUpdatedAt ? new Date(doc.hungerUpdatedAt).getTime() : Date.now();
-  return Math.max(0, Math.min(100, base - ((Date.now() - at) / 1000) * HUNGER_RATE_PER_SEC));
-}
-function persistHunger(username, value) {
-  hungerCache.set(username, { v: value, at: Date.now() });
-  User.updateOne({ username }, { $set: { hunger: value, hungerUpdatedAt: new Date() } })
-    .catch((err) => console.error("persistHunger Fehler:", err.message));
-}
-function emitHunger(username) {
-  const c = hungerCache.get(username);
-  if (!c) return;
-  for (const [sid, uname] of sessions) {
-    if (uname !== username) continue;
-    const s = io.sockets.sockets.get(sid);
-    if (s) s.emit("hungerUpdate", { hunger: Math.round(c.v) });
-  }
-}
-// Regelmäßiger Hunger-Tick:online User langsam abfallen lassen (20s Takt,
-// DB-Persistenz alle ~2.5 min — Restart verliert also maximal wenig).
-setInterval(() => {
-  const touched = new Map();
-  for (const [sid, uname] of sessions) {
-    const c = hungerCache.get(uname) || { v: 100, at: Date.now() };
-    const v = Math.max(0, c.v - (Date.now() - c.at) / 1000 * HUNGER_RATE_PER_SEC);
-    hungerCache.set(uname, { v, at: Date.now() });
-    touched.set(uname, v);
-  }
-  for (const [uname, v] of touched) {
-    emitHunger(uname);
-    if (Math.random() < 0.125) {
-      User.updateOne({ username: uname }, { $set: { hunger: v, hungerUpdatedAt: new Date() } })
-        .catch((err) => console.error("hungerTick Fehler:", err.message));
-    }
-  }
-}, 20000);
-
-// ===== Boden-Items: droppen + aufheben =====
-const groundDrops = new Map(); // dropId -> { id, itemId, qty, x, y, zone, room, by, at }
-const DROP_LIFETIME_MS = 5 * 60000;
-function groundPayload() {
-  return Array.from(groundDrops.values()).map((d) => ({
-    id: d.id, itemId: d.itemId, qty: d.qty, x: d.x, y: d.y, zone: d.zone, room: d.room,
-  }));
-}
-function broadcastGround() {
-  io.emit("groundUpdate", { drops: groundPayload() });
-}
-async function removeInventory(username, itemId, qty) {
-  const user = await User.findOne({ username });
-  if (!user) throw new Error("User nicht gefunden.");
-  const line = (user.inventory || []).find((l) => l.id === itemId);
-  if (!line || (line.qty || 0) < qty) throw new Error("Nicht genug im Inventar.");
-  line.qty -= qty;
-  if (line.qty <= 0) user.inventory = user.inventory.filter((l) => l.id !== itemId);
-  await user.save();
-}
-setInterval(() => {
-  const now = Date.now();
-  let changed = false;
-  for (const [id, d] of groundDrops) {
-    if (now - d.at > DROP_LIFETIME_MS) { groundDrops.delete(id); changed = true; }
-  }
-  if (changed) broadcastGround();
-}, 30000);
-
-// ===== Stromausfall + Zombie: seltene Zufalls-Events (server-autoritativ) =====
-// Algorithmus: alle 30s ein Würfelwurf, NUR wenn Leute in der Welt sind —
-// Blackout p ≈ 3%/Tick, Zombie p ≈ 2.2%/Tick, plus 10 min Abklingzeit nach
-// jedem Event und 6 min Auto-Ende (falls niemand repariert). Erwartung: ca.
-// alle 15-30 aktiven Minuten ein Event, nie beides direkt nacheinander.
-// Für Tests per ENV überschreibbar: BLACKOUT_CHANCE / ZOMBIE_CHANCE (0..1).
-const WORLD_EVENT_TICK_MS = 30000;
-const BLACKOUT_CHANCE = Math.min(1, Math.max(0, Number(process.env.BLACKOUT_CHANCE ?? 0.03)));
-const ZOMBIE_CHANCE = Math.min(1, Math.max(0, Number(process.env.ZOMBIE_CHANCE ?? 0.022)));
-const BLACKOUT_AUTO_END_MS = 6 * 60000;
-const BLACKOUT_COOLDOWN_MS = 10 * 60000;
-const ZOMBIE_COOLDOWN_MS = 10 * 60000;
-const ZOMBIE_LIFETIME_MS = 90000;
-const ZOMBIE_SPEED = 115; // Spieler sind mit 175 unterwegs — man kann entkommen
-const POWER_BOX = { x: 1500, y: 952 };
-let blackout = { active: false, startedAt: 0 };
-let lastBlackoutEnd = 0;
-let zombie = null; // { x, y, tx, ty, spawnedAt, biteAt }
-let lastZombieEnd = 0;
-
-function systemChat(msg, color) {
-  io.emit("chatMessage", {
-    username: "System",
-    msg,
-    timestamp: new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }),
-    color: color || "#8ef58e",
-    avatar: "⚡",
-  });
-}
-
-function startBlackout() {
-  blackout = { active: true, startedAt: Date.now() };
-  io.emit("blackoutUpdate", { active: true });
-  systemChat("⚡ STROMAUSFALL! Die Stadt ist dunkel — jemand muss den Stromkasten im Park reparieren!", "#ffd166");
-}
-
-function endBlackout(fixedBy) {
-  blackout = { active: false, startedAt: 0 };
-  lastBlackoutEnd = Date.now();
-  io.emit("blackoutUpdate", { active: false, fixedBy: fixedBy || null });
-}
-
-function spawnZombie() {
-  const edges = [[40, 40], [1560, 40], [40, 960], [1560, 960], [820, 40], [820, 960]];
-  let best = edges[0], bestD = -1;
-  for (const e of edges) {
-    let d = Infinity;
-    for (const u of worldUsers.values()) {
-      if (u.zone !== "city") continue;
-      d = Math.min(d, Math.hypot(u.x - e[0], u.y - e[1]));
-    }
-    if (d > bestD) { bestD = d; best = e; }
-  }
-  zombie = { x: best[0], y: best[1], tx: best[0], ty: best[1], spawnedAt: Date.now(), biteAt: 0 };
-  io.emit("zombieUpdate", { zombie: { x: zombie.x, y: zombie.y } });
-  systemChat("🧟 Ein Zombie ist in der Stadt! Draußen seid ihr nicht sicher — ab in die Häuser!", "#8ef58e");
-}
-
-async function bitePlayer(username, rec) {
-  zombie.biteAt = Date.now();
-  try {
-    await User.updateOne({ username }, { $set: { bitten: true, hunger: 0, hungerUpdatedAt: new Date() } });
-  } catch (err) {
-    console.error("bitePlayer Fehler:", err.message);
-  }
-  hungerCache.set(username, { v: 0, at: Date.now() });
-  rec.zombie = true;
-  for (const [sid, uname] of sessions) {
-    if (uname !== username) continue;
-    const s = io.sockets.sockets.get(sid);
-    if (s) s.emit("zombieBitten", { message: "🧟 Der Zombie hat dich gebissen! Dein Hunger ist auf 0 — iss etwas, um dich zu erholen." });
-  }
-  systemChat(`🧟 ${username} wurde vom Zombie gebissen! (grün + leerer Hunger, bis etwas gegessen wird)`);
-  zombie = null; // Nach dem Biss verschwindet der Zombie wieder
-  lastZombieEnd = Date.now();
-  io.emit("zombieUpdate", { zombie: null });
-  broadcastWorld();
-}
-
-setInterval(() => {
-  const now = Date.now();
-  if (blackout.active && now - blackout.startedAt > BLACKOUT_AUTO_END_MS) endBlackout(null);
-  if (zombie && now - zombie.spawnedAt > ZOMBIE_LIFETIME_MS) {
-    zombie = null;
-    lastZombieEnd = now;
-    io.emit("zombieUpdate", { zombie: null });
-    systemChat("🧟 Der Zombie ist wieder verschwunden …");
-  }
-  if (worldUsers.size === 0) return;
-  if (!blackout.active && now - lastBlackoutEnd > BLACKOUT_COOLDOWN_MS && Math.random() < BLACKOUT_CHANCE) startBlackout();
-  if (!zombie && now - lastZombieEnd > ZOMBIE_COOLDOWN_MS && Math.random() < ZOMBIE_CHANCE) spawnZombie();
-}, WORLD_EVENT_TICK_MS);
-
-// Zombie-Tick (200 ms): jagt den nächsten Spieler DRAUSSEN — Häuser sind sicher.
-setInterval(() => {
-  if (!zombie) return;
-  let target = null, bd = Infinity;
-  for (const u of worldUsers.values()) {
-    if (u.zone !== "city" || u.banned || u.tempBanned) continue;
-    const d = Math.hypot(u.x - zombie.x, u.y - zombie.y);
-    if (d < bd) { bd = d; target = u; }
-  }
-  if (target) {
-    const dx = target.x - zombie.x, dy = target.y - zombie.y;
-    const dist = Math.max(1, Math.hypot(dx, dy));
-    const step = Math.min(ZOMBIE_SPEED * 0.2, dist);
-    zombie.tx = zombie.x;
-    zombie.ty = zombie.y;
-    zombie.x += (dx / dist) * step;
-    zombie.y += (dy / dist) * step;
-    zombie.x = Math.max(20, Math.min(WORLD_W - 20, zombie.x));
-    zombie.y = Math.max(20, Math.min(WORLD_H - 20, zombie.y));
-    if (dist < 26 && Date.now() - (zombie.biteAt || 0) > 5000) {
-      bitePlayer(target.username, target).catch((err) => console.error("bitePlayer:", err.message));
-    }
-  }
-  io.emit("zombieUpdate", { zombie: { x: Math.round(zombie.x), y: Math.round(zombie.y) } });
-}, 200);
-
+setInterval(publishLevelNotices, 5000).unref();
 // ===== Anti-Spam: 8x gleiche Nachricht -> 2 Min. Chat- + Voice-Sperre =====
 const tempBans = new Map(); // username -> Ablauf (ms)
 const recentMsgs = new Map(); // username -> [{ text, ts }]
 const SPAM_WINDOW_MS = 120000;
 const SPAM_COUNT = 8;
 const SPAM_BAN_MS = 2 * 60 * 1000;
+setInterval(() => {
+  const now = Date.now();
+  for (const [username, entries] of recentMsgs) {
+    if (entries.at(-1).ts + SPAM_WINDOW_MS <= now) recentMsgs.delete(username);
+  }
+  for (const [username, until] of tempBans) if (until <= now) tempBans.delete(username);
+}, 60_000).unref();
 
 function isSpam(username, text) {
   const now = Date.now();
@@ -772,7 +782,8 @@ function isSpam(username, text) {
   arr = arr.filter((e) => now - e.ts < SPAM_WINDOW_MS);
   arr.push({ text: norm, ts: now });
   recentMsgs.set(username, arr);
-  return arr.filter((e) => e.text === norm).length >= SPAM_COUNT;
+  return arr.filter((e) => e.text === norm).length >= SPAM_COUNT ||
+    arr.filter((e) => now - e.ts < 10_000).length > 20;
 }
 
 function kickUserFromVoice(username) {
@@ -789,15 +800,14 @@ function kickUserFromVoice(username) {
 
 function publicUser(doc, username) {
   const u = doc || {};
-  const prog = progressionPayload(u.xp || 0, username);
+  const prog = progressionPayload(u.xp || 0, u._id);
   return {
     username,
     color: u.color || null,
     avatar: u.avatar || null,
-    isAdmin: username === "Divo",
-    banned: u.isBanned === true,
+    isAdmin: isAdminId(u._id),
+    banned: accountBlocked(u),
     tempBanned: (tempBans.get(username) || 0) > Date.now(),
-    zombie: u.bitten === true,
     xp: prog.xp,
     level: prog.level,
     rankId: prog.rankId,
@@ -808,22 +818,18 @@ function publicUser(doc, username) {
 
 async function broadcastUserList() {
   try {
-    const allUsers = await User.find({}, "username color avatar isBanned xp").lean();
+    const allUsers = await User.find({ approvalPending: { $ne: true } }, "username color avatar isBanned bannedUntil xp").lean();
 
     const onlineSet = new Set(sessions.values());
-    const onlineArray = Array.from(onlineSet).map((u) =>
-      publicUser(
-        allUsers.find((x) => x.username === u),
-        u,
-      ),
-    );
+    const usersByName = new Map(allUsers.map((user) => [user.username, user]));
+    const onlineArray = Array.from(onlineSet).map((name) => publicUser(usersByName.get(name), name));
     const offlineArray = allUsers
       .filter((u) => !onlineSet.has(u.username))
       .map((u) => publicUser(u, u.username));
 
-    io.emit("updateUserList", { online: onlineArray, offline: offlineArray });
+    io.to(MEMBER_ROOM).emit("updateUserList", { online: onlineArray, offline: offlineArray });
   } catch (err) {
-    console.error("Fehler beim Laden der User-Liste:", err.message);
+    console.error("Fehler beim Laden der User-Liste:", err.name);
   }
 }
 
@@ -833,28 +839,6 @@ async function initDefaultVoiceRooms() {
     { $setOnInsert: { name: "Lobby", createdBy: "system", isDefault: true } },
     { upsert: true },
   );
-  for (const p of CITY_PROJECTS) {
-    await CityState.updateOne(
-      { projectId: p.id },
-      { $setOnInsert: { total: 0, status: "open", contributions: [] } },
-      { upsert: true },
-    );
-  }
-}
-
-// City-Status im RAM (für NPC-Tick): projectId -> "open"|"completed".
-// Der 400-ms-Tick liest NUR diesen Cache (0 DB-Reads). Befüllt beim Start
-// und bei jedem Status-Wechsel (cityContribute). Single-Thread: synchrone
-// Map-Updates direkt nach awaited DB-Writes sind race-frei gegenüber dem Tick.
-const cityStatusCache = new Map();
-async function refreshCityStatusCache() {
-  try {
-    const states = await CityState.find({}, "projectId status").lean();
-    states.forEach((s) => cityStatusCache.set(s.projectId, s.status || "open"));
-  } catch (err) {
-    console.error("City-Cache Fehler:", err.message);
-    // Cache bleibt wie er ist; Tick nutzt Fallback (Café-NPC versteckt).
-  }
 }
 
 async function voiceMembers(roomId) {
@@ -869,18 +853,18 @@ async function voiceMembers(roomId) {
       "username color avatar isBanned xp",
     ).lean();
   } catch (err) {
-    console.error("Fehler beim Laden der Voice-Profile:", err.message);
+    console.error("Fehler beim Laden der Voice-Profile:", err.name);
   }
   return memberIds.map((socketId, i) => {
     const username = names[i];
     const p = profiles.find((x) => x.username === username);
-    const prog = progressionPayload(p?.xp || 0, username);
+    const prog = progressionPayload(p?.xp || 0, p?._id);
     return {
       socketId,
       username,
       color: p?.color || null,
       avatar: p?.avatar || null,
-      isAdmin: username === "Divo",
+      isAdmin: isAdminId(p?._id),
       banned: p?.isBanned === true,
       tempBanned: (tempBans.get(username) || 0) > Date.now(),
       xp: prog.xp,
@@ -894,162 +878,293 @@ async function voiceMembers(roomId) {
 
 async function broadcastVoicePresence(roomId) {
   try {
-    io.emit("voicePresence", { roomId, members: await voiceMembers(roomId) });
+    io.to(MEMBER_ROOM).emit("voicePresence", { roomId, members: await voiceMembers(roomId) });
   } catch (err) {
-    console.error("Fehler bei voicePresence:", err.message);
+    console.error("Fehler bei voicePresence:", err.name);
   }
 }
 
 function leaveVoiceRoom(socket) {
+  socket.data.voiceJoinVersion = (socket.data.voiceJoinVersion || 0) + 1;
   const roomId = socket.data.voiceRoomId;
-  // WICHTIG: World-Präsenz ist NICHT mehr an Voice gekoppelt — man kann mit
-  // Öffentlich-Voice in der Welt sein oder ohne Voice herumlaufen.
-  if (!roomId || !voiceRoomsUsers.has(roomId)) return;
-
+  if (!roomId) return;
   const members = voiceRoomsUsers.get(roomId);
-  members.delete(socket.id);
+  members?.delete(socket.id);
+  screenShare.leave(socket, roomId);
   socket.leave(`voice-${roomId}`);
   socket.to(`voice-${roomId}`).emit("userLeftVoice", { socketId: socket.id });
 
-  if (members.size === 0) voiceRoomsUsers.delete(roomId);
+  if (!members?.size) voiceRoomsUsers.delete(roomId);
   delete socket.data.voiceRoomId;
   delete socket.data.voiceUsername;
+  delete socket.data.voiceMuted;
+  delete socket.data.voiceSoundboard;
+  syncActivityXp();
   broadcastVoicePresence(roomId);
 }
 
-// ===== Jugendwort Voting API =====
-
-const JUGENDWORT_WORDS = require("./public/Jugendwort/jw-data.json");
-
-// Jugendwort-Identität kommt AUSSCHLIESSLICH aus dem Session-Token
-// (Header "x-auth-token" oder Body.authToken, gleiche Tokens wie loginWithToken).
-// Der ?user=-Parameter wird ignoriert und darf NIEMALS als Identität dienen.
-async function jugendwortIdentity(req) {
-  const token = req.headers["x-auth-token"] || (req.body && req.body.authToken);
-  if (typeof token !== "string" || !token) return null;
-  const u = await User.findOne({ authToken: token }, "username").lean();
-  return u ? u.username : null;
+function sendVoiceSignal(socket, targetId, event, data) {
+  const roomId = socket.data.voiceRoomId;
+  if (!socket.data.member || !roomId || typeof targetId !== "string" || targetId === socket.id) return;
+  const members = voiceRoomsUsers.get(roomId);
+  const target = io.sockets.sockets.get(targetId);
+  if (!members?.has(socket.id) || !members.has(targetId) || !target?.data.member ||
+      target.data.voiceRoomId !== roomId || target.data.member.expiresAt.getTime() <= Date.now()) return;
+  target.emit(event, { fromId: socket.id, ...data });
 }
 
-app.get("/api/jugendwort/votes", async (req, res) => {
-  try {
-    const currentUsername = await jugendwortIdentity(req);
-    const users = await User.find(
-      { jugendwortChoice: { $ne: null } },
-      "jugendwortChoice username",
-    );
-    const counts = {};
-    users.forEach((u) => {
-      counts[u.jugendwortChoice] = (counts[u.jugendwortChoice] || 0) + 1;
-    });
+function voiceDescription(value, type) {
+  if (value?.type !== type || typeof value.sdp !== "string" || !value.sdp || Buffer.byteLength(value.sdp) > 24 * 1024) return;
+  return { type, sdp: value.sdp };
+}
 
-    let currentChoice = null;
-    if (currentUsername) {
-      const me = await User.findOne(
-        { username: currentUsername },
-        "jugendwortChoice",
-      );
-      if (me) currentChoice = me.jugendwortChoice;
+function voiceCandidate(value) {
+  if (typeof value?.candidate !== "string" || Buffer.byteLength(value.candidate) > 2048) return;
+  const result = { candidate: value.candidate };
+  for (const key of ["sdpMid", "usernameFragment"]) {
+    if (value[key] === null || (typeof value[key] === "string" && value[key].length <= 256)) result[key] = value[key];
+  }
+  if (value.sdpMLineIndex === null || (Number.isInteger(value.sdpMLineIndex) &&
+      value.sdpMLineIndex >= 0 && value.sdpMLineIndex < 256)) result.sdpMLineIndex = value.sdpMLineIndex;
+  return result;
+}
+
+const screenShare = createScreenShare({
+  sockets: io.sockets.sockets, roomMembers: voiceRoomsUsers,
+  available: (socket) => {
+    const member = socket.data.member;
+    return socket.connected && member && member.expiresAt.getTime() > Date.now() &&
+      !logoutRevocations.has(member.hash) && mongoose.connection.readyState === 1 &&
+      (!controls.get().maintenance || isAdminId(member.userId));
+  },
+  description: voiceDescription, candidate: voiceCandidate,
+  report: (fields) => controls.reports.updateOne({ messageId: fields.messageId, reporter: fields.reporter },
+    { $setOnInsert: { ...fields, kind: "screen", status: "open", at: new Date() } }, { upsert: true }),
+});
+
+// ===== Jugendwort der 8c =====
+const youthPoll = mountJugendwort(app, {
+  bearerAccount,
+  events: mongoose.connection.collection("jugendwort_events"),
+});
+
+let voiceModerationVersion = 0;
+const memberEmit = (event, data) => io.to(MEMBER_ROOM).emit(event, data);
+const notifications = createNotifications({ db: mongoose.connection, User, accountSockets, controls, sameMember,
+  respondInvite: (...args) => games.respondInvite(...args),
+  async visible(socket, rows) {
+    const active = rows.filter(({ source }) => !source || !socket.data.blockedIds?.has(source));
+    const [targetRows, sources, calendarIds] = await Promise.all([
+      Message.find({ _id: { $in: active.filter(({ kind }) => !kind.startsWith("calendar") && kind !== "gameInvite").map(({ target }) => target) } })
+        .select(chat.projection).lean(),
+      User.find({ _id: { $in: active.flatMap(({ source }) => source ? [source] : []) }, ...blockFilter() }, "username +blockedUsers").lean(),
+      calendar.visibleNotifications(active.filter(({ kind }) => kind.startsWith("calendar")).map(({ target }) => target)),
+    ]);
+    const ids = new Map(targetRows.map((row) => [String(row._id), row]));
+    const allowed = new Map(sources.filter((user) => !user.blockedUsers?.some((id) => String(id) === socket.data.userId))
+      .map((user) => [String(user._id), user.username]));
+    const refs = await chat.references(targetRows);
+    const safe = new Map();
+    for (const { _id, kind, target, source, distinct, inviteDecision } of active) {
+      if (source && !allowed.has(source)) continue;
+      const id = String(_id);
+      if (kind.startsWith("calendar")) {
+        if (calendarIds.has(target)) safe.set(id, calendarIds.get(target));
+        continue;
+      }
+      if (kind === "gameInvite") {
+        if (inviteDecision) safe.set(id, { invite: inviteDecision === "accept" ? "accepted" : "declined" });
+        else {
+          const invite = games.invitePreview(target, socket.data.userId, socket.data.blockedIds, distinct);
+          if (invite) safe.set(id, invite.invite === "expired" ? invite : { ...invite, actor: allowed.get(source) });
+        }
+        continue;
+      }
+      const row = ids.get(target);
+      if (!chat.allows(socket, row)) continue;
+      if (kind === "reply" && controls.get().features.chat && String(refs.get(String(row.replyTo))?.authorId) === socket.data.userId ||
+          kind === "mention" && controls.get().features.chat && row.mentions?.some((id) => String(id) === socket.data.userId)) {
+        safe.set(id, { actor: allowed.get(source), excerpt: row.msg?.slice(0, 130) });
+      } else if (kind === "announcement" && row.kind === kind) {
+        safe.set(id, { excerpt: row.msg?.slice(0, 130) });
+      } else if (kind === "levelUp" && row.kind === kind) {
+        safe.set(id, { level: row.level });
+      }
     }
-
-    const result = JUGENDWORT_WORDS.map((w) => ({
-      ...w,
-      votes: counts[w.id] || 0,
-    }));
-
-    res.json({ words: result, currentChoice });
-  } catch (err) {
-    console.error("Fehler bei /api/jugendwort/votes:", err.message);
-    res.status(500).json({ error: "Serverfehler beim Laden der Votes." });
-  }
+    return safe;
+  },
 });
-
-app.post("/api/jugendwort/vote", async (req, res) => {
-  try {
-    const currentUsername = await jugendwortIdentity(req);
-    if (!currentUsername)
-      return res.status(401).json({ error: "Nicht eingeloggt." });
-
-    const { wordId } = req.body;
-    if (!wordId) return res.status(400).json({ error: "wordId fehlt." });
-
-    const exists = JUGENDWORT_WORDS.some((w) => w.id === wordId);
-    if (!exists)
-      return res.status(400).json({ error: "Unbekanntes Jugendwort." });
-
-    const user = await User.findOne({ username: currentUsername });
-    if (!user) return res.status(404).json({ error: "User nicht gefunden." });
-
-    user.jugendwortChoice = wordId;
-    await user.save();
-
-    res.json({ success: true, choice: wordId });
-  } catch (err) {
-    console.error("Fehler bei POST /api/jugendwort/vote:", err.message);
-    res.status(500).json({ error: "Serverfehler beim Voting." });
-  }
+const chat = createChatCommunity({
+  Message, User, controls, io, sameMember, isAdminId, adminAuthorized, notify: notifications.notify,
+  moderateDelete: (actor, id) => adminCenter.execute(actor, "chat.delete", { id, confirm: true }),
 });
-
-app.delete("/api/jugendwort/vote", async (req, res) => {
-  try {
-    const currentUsername = await jugendwortIdentity(req);
-    if (!currentUsername)
-      return res.status(401).json({ error: "Nicht eingeloggt." });
-
-    const user = await User.findOne({ username: currentUsername });
-    if (!user) return res.status(404).json({ error: "User nicht gefunden." });
-
-    user.jugendwortChoice = undefined;
-    await user.save();
-
-    res.json({ success: true });
-  } catch (err) {
-    console.error("Fehler bei DELETE /api/jugendwort/vote:", err.message);
-    res.status(500).json({ error: "Serverfehler beim Entfernen." });
+const chatSearch = createChatSearch({ Message, User, chat, controls, sameMember });
+const calendar = createClassCalendar({ db: mongoose.connection, io, controls, sameMember, isAdminId,
+  notify: notifications.notify, accountSockets, administration: (actor, input) => adminCenter.execute(actor, "calendar.moderate", input) });
+const games = createGameLobbies({ User, io, controls, sameMember, accountSockets, notify: notifications.notify });
+const soundboard = createSoundboard({ io, User, controls, sameMember, voiceRoomsUsers, validSessionFilter, catalog: soundboardCatalog });
+let calendarTimer;
+function startCalendarReminders() {
+  const sweep = () => calendar.deliverReminders().catch((error) => console.error("Kalendererinnerungen:", error.name));
+  if (!calendarTimer) calendarTimer = setInterval(sweep, 60_000).unref();
+  void sweep();
+}
+function broadcastControls() {
+  const { maintenance, registration, chatLocked, slowSeconds, features } = controls.get();
+  io.emit("communityAccess", { maintenance, registration });
+  memberEmit("chatSettings", { chatLocked, slowSeconds });
+  memberEmit("communityFeatures", features);
+}
+function broadcastRooms() {
+  VoiceRoom.find({}, "name locked isDefault").sort({ isDefault: -1, createdAt: 1 }).lean()
+    .then((rooms) => memberEmit("voiceRoomsChanged", rooms))
+    .catch((error) => console.error("Voice-Raumliste:", error.name));
+}
+function evictVoice({ userId, roomId }) {
+  voiceModerationVersion++;
+  for (const socket of io.sockets.sockets.values()) {
+    if (!socket.data.voiceRoomId || (roomId && socket.data.voiceRoomId !== roomId) ||
+        (userId && socket.data.userId !== userId)) continue;
+    leaveVoiceRoom(socket);
+    socket.emit("voiceKicked", { message: "Die Voice-Teilnahme wurde durch die Moderation beendet." });
   }
-});
-
-app.get("/api/jugendwort/admin", async (req, res) => {
-  try {
-    if ((await jugendwortIdentity(req)) !== "Divo") {
-      return res.status(403).json({ error: "Kein Admin." });
+}
+const adminCenter = installAdminCenter(app, {
+  db: mongoose.connection, User, Message, VoiceRoom, controls, bearerAccount, isAdminId, adminViewCookie, adminViewAccount,
+  isValidUsernameFormat, isReservedUsername, updateXp, levelFromXp, memberEmit, broadcastControls,
+  broadcastUserList,
+  broadcastRooms, evictVoice, stopScreen: screenShare.stop, pinChat: chat.setPin, poll: youthPoll.adminOverview,
+  publishPoll: youthPoll.publish, allowOfficialPollStart: hostProfile !== "staging",
+  updateSoundboard(scope, id, enabled) {
+    voiceModerationVersion++;
+    soundboard.moderate(scope, id, enabled);
+  },
+  calendarModerate: calendar.moderate, calendarAdmin: calendar.admin,
+  gamesAdmin: games.admin, cancelGame: games.cancel,
+  live() {
+    const online = new Set();
+    const voice = {};
+    for (const socket of io.sockets.sockets.values()) {
+      if (!socket.data.member) continue;
+      online.add(socket.data.userId);
+      if (socket.data.voiceRoomId) {
+        const participants = voice[socket.data.voiceRoomId] ??= [];
+        if (!participants.some((entry) => entry.id === socket.data.userId)) {
+          participants.push({ id: socket.data.userId, username: sessions.get(socket.id) });
+        }
+      }
     }
-
-    const users = await User.find({}, "username jugendwortChoice");
-    const counts = {};
-    users.forEach((u) => {
-      if (!u.jugendwortChoice) return;
-      counts[u.jugendwortChoice] = (counts[u.jugendwortChoice] || 0) + 1;
+    return { online: [...online], voice, screens: screenShare.live(), connections: io.sockets.sockets.size,
+      uptime: Math.floor(process.uptime()), memory: process.memoryUsage().rss };
+  },
+  async changeAccount(userId, patch, filter = {}) {
+    const updated = await withSessionWrite(userId, async () => {
+      const result = await User.updateOne({ _id: userId, ...filter }, { $set: patch, ...revokeSession });
+      if (result.matchedCount) {
+        games.removeMember(String(userId));
+        for (const socket of accountSockets(userId)) returnToGuest(socket);
+      }
+      return result.matchedCount;
     });
-
-    const wordStats = JUGENDWORT_WORDS.map((w) => ({
-      id: w.id,
-      term: w.term,
-      votes: counts[w.id] || 0,
+    broadcastUserList();
+    return updated;
+  },
+  async removeAccount(user) {
+    return withNoticeWrites(() => withSessionWrite(user._id, async () => {
+      const id = String(user._id);
+      let removed;
+      erasingAccounts.add(id);
+      try {
+        removed = await eraseAccount({
+          db: mongoose.connection, user, users: User.collection, messages: Message.collection, calendar, notifications,
+        });
+      } finally {
+        erasingAccounts.delete(id);
+      }
+      if (!removed) return false;
+      games.removeMember(String(user._id));
+      for (const socket of accountSockets(user._id)) returnToGuest(socket);
+      for (const id of removed) memberEmit("adminMessageDeleted", { id: String(id) });
+      broadcastUserList();
+      return true;
     }));
-
-    res.json({ users, wordStats });
-  } catch (err) {
-    console.error("Fehler bei /api/jugendwort/admin:", err.message);
-    res.status(500).json({ error: "Serverfehler bei Admin-Daten." });
-  }
+  },
+  async clearChat() {
+    await withNoticeWrites(async () => {
+      await User.updateMany({ "xpNotices._id": { $exists: true } }, { $unset: { xpNotices: "" } });
+      await Message.deleteMany({});
+      io.to(MEMBER_ROOM).emit("loadHistory", [], null, true);
+    });
+  },
+  async announce(msg) {
+    const notice = await Message.create({ kind: "announcement", msg, timestamp: chatTime() });
+    memberEmit("chatNotice", notice.toObject());
+    void notifications.announce(String(notice._id));
+    await trimChatHistory();
+  },
+  disconnectMembers() {
+    for (const socket of io.sockets.sockets.values()) {
+      if (socket.data.member && !isAdminId(socket.data.userId)) returnToGuest(socket);
+    }
+    broadcastUserList();
+  },
 });
+
+function finishYouthPoll() {
+  return youthPoll.finalizeIfDue().catch((err) => console.error("Jugendwort-Abschluss fehlgeschlagen:", err.name));
+}
 
 // ===== Socket.IO Chat + Admin + Voice =====
 
 io.on("connection", (socket) => {
+  if (stagingGate) {
+    const until = stagingGate.expiry(socket.request);
+    if (!until) return socket.disconnect(true);
+    const timer = setTimeout(() => socket.disconnect(true), Math.max(0, until - Date.now())).unref();
+    socket.once("disconnect", () => clearTimeout(timer));
+  }
+  socket.data.authAttempt = 0;
+  socket.join(GUEST_ROOM);
+  socket.emit("guestActivity", guestActivity.snapshot());
+  const memberPackets = createRateLimit(300, MINUTE_MS);
+  socket.use(([event], next) => {
+    const member = socket.data.member;
+    if (member) {
+      if (event === "logout") return next();
+      if (erasingAccounts.has(member.userId)) return;
+      if (member.expiresAt.getTime() <= Date.now() || logoutRevocations.has(member.hash) || mongoose.connection.readyState !== 1 ||
+          (controls.get().maintenance && !isAdminId(member.userId))) {
+        returnToGuest(socket);
+        broadcastUserList();
+        return;
+      }
+      if (memberPackets(socket.id) && !guestEvents.has(event)) next();
+      return;
+    }
+    if (!publicPackets(clientIp(socket.request))) return;
+    if (guestEvents.has(event)) next();
+    else socket.emit("authRequired");
+  });
+  screenShare.attach(socket);
+  chat.attach(socket, memberHistoryPage);
+  chatSearch.attach(socket);
+  notifications.attach(socket);
+  calendar.attach(socket);
+  games.attach(socket);
+  soundboard.attach(socket);
+
   // ===== REGISTER =====
   socket.on("register", async (data) => {
-    if (mongoose.connection.readyState !== 1) {
+    if (!databaseInitialized || mongoose.connection.readyState !== 1) {
       return socket.emit(
         "registerError",
         "Verbindung zur Datenbank wird aufgebaut... Bitte kurz warten.",
       );
     }
 
-    const { username, password } = data;
-    if (!username || !password)
-      return socket.emit("registerError", "Bitte alles ausfüllen.");
+    const { username, password, invitation } = data || {};
+    if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72)
+      return socket.emit("registerError", "Passwort: mindestens 8 Zeichen, höchstens 72 UTF-8-Bytes.");
     // Format-Regeln sind öffentlich → spezifische Meldung ist ok.
     if (!isValidUsernameFormat(username))
       return socket.emit(
@@ -1058,34 +1173,76 @@ io.on("connection", (socket) => {
       );
     // Reserviert-Prüfung VOR dem Rate-Limit (billig, kein DB-Zugriff).
     // Gleiche neutrale Antwort wie bei vergebenen Namen → kein Orakel.
-    if (isReservedUsername(username))
+    const claimDivo = localDivoClaimEnabled && username === "Divo";
+    if (isReservedUsername(username) && !claimDivo)
       return socket.emit(
         "registerError",
         "Dieser Username ist leider nicht verfügbar.",
       );
     // Rate-Limit gegen Bot-Registrierungen (pro IP, pro Stunde).
     // Fehlversuche zählen nicht als erstellte Accounts (siehe registerCreated).
-    if (!registerAllowed(clientIp(socket)))
+    const ip = clientIp(socket.request);
+    if ((pendingRegistrations.get(ip) || 0) >= 2 || !registerAllowed(ip))
       return socket.emit(
         "registerError",
         "Zu viele Registrierungen. Bitte später erneut versuchen.",
       );
 
+    pendingRegistrations.set(ip, (pendingRegistrations.get(ip) || 0) + 1);
     try {
       // Vergebene Namen: dieselbe neutrale Antwort wie reservierte,
       // damit keine Username-Existenz verraten wird.
-      if (await User.findOne({ username }))
+      await User.init();
+      const { registration, maintenance } = await controls.initialize();
+      if (maintenance || registration === "closed") return socket.emit("registerError", "Die Registrierung ist gerade geschlossen.");
+      if (claimDivo) {
+        const unavailable = () => socket.emit("registerError", "Für Divo ist ein gültiger lokaler Einmalcode erforderlich.");
+        if (typeof invitation !== "string" || !/^[A-Za-z0-9_-]{24}$/.test(invitation)) return unavailable();
+        const filter = { _id: new mongoose.Types.ObjectId(adminId), username: "Divo",
+          "localDivoClaim.hash": hashToken(invitation) };
+        if (!await User.collection.findOne({ ...filter, "localDivoClaim.expiresAt": { $gt: new Date() } }, { projection: { _id: 1 } })) return unavailable();
+        const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+        const claimed = await controls.serialize(async () => {
+          if (controls.get().maintenance || controls.get().registration !== registration) return false;
+          return withSessionWrite(adminId, async () => {
+            const result = await User.collection.updateOne({ ...filter, "localDivoClaim.expiresAt": { $gt: new Date() } },
+              { $set: { password: passwordHash }, $unset: { ...revokeSession.$unset, localDivoClaim: "" } });
+            if (!result.modifiedCount) return false;
+            for (const active of accountSockets(adminId)) returnToGuest(active);
+            return true;
+          });
+        });
+        if (!claimed) return unavailable();
+        registerCreated(ip);
+        socket.emit("registerSuccess");
+        socket.emit("communityAccess", { maintenance, registration, localDivoClaim: false });
+        broadcastUserList();
+        return;
+      }
+      if (await User.exists({ username }))
         return socket.emit(
           "registerError",
           "Dieser Username ist leider nicht verfügbar.",
         );
 
       const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-      const newUser = new User({ username, password: passwordHash });
-      await newUser.save();
-      registerCreated(clientIp(socket));
+      const error = await controls.serialize(async () => {
+        if (controls.get().maintenance || controls.get().registration !== registration) {
+          return "Die Registrierungseinstellungen wurden geändert.";
+        }
+        if (registration === "invite") {
+          const created = await controls.registerWithInvite(invitation, (session) =>
+            User.create([{ username, password: passwordHash }], { session }));
+          if (!created) return "Eine gültige, unbenutzte Einladung ist erforderlich.";
+        } else {
+          await User.create({ username, password: passwordHash, ...(registration === "approval" && { approvalPending: true }) });
+        }
+        return null;
+      });
+      if (error) return socket.emit("registerError", error);
+      registerCreated(ip);
 
-      socket.emit("registerSuccess");
+      socket.emit("registerSuccess", registration === "approval" ? { pending: true } : undefined);
       broadcastUserList();
     } catch (err) {
       // Race: zwei gleichzeitige Registrierungen → Unique-Index schlägt zu.
@@ -1095,8 +1252,13 @@ io.on("connection", (socket) => {
           "registerError",
           "Dieser Username ist leider nicht verfügbar.",
         );
-      console.error("Register Fehler:", err.message);
+      if (err?.code === 20) return socket.emit("registerError", "Die Registrierung per Einladung ist auf dieser Datenbank nicht verfügbar.");
+      console.error("Register Fehler:", err.name);
       socket.emit("registerError", "Registrierung fehlgeschlagen.");
+    } finally {
+      const remaining = pendingRegistrations.get(ip) - 1;
+      if (remaining) pendingRegistrations.set(ip, remaining);
+      else pendingRegistrations.delete(ip);
     }
   });
 
@@ -1104,87 +1266,123 @@ io.on("connection", (socket) => {
   // loginSuccess geht SOFORT raus; alles danach darf einen bereits
   // erfolgreichen Login niemals in einen loginError verwandeln
   // (sonst würde ein später DB-Schluckauf den User fälschlich ausloggen).
-  async function completeLogin(username, token) {
-    sessions.set(socket.id, username);
-
-    socket.emit("loginSuccess", { username, token });
-    emitEconomy(socket, username);
-
-    try {
-      // Fortschritt (XP/Level/Rang) direkt beim Login mitschicken
-      const progDoc = await User.findOne({ username }, "xp hunger").lean();
-      const prog = progressionPayload(progDoc?.xp || 0, username);
-      socket.data.prog = prog;
-      socket.emit("xpUpdate", prog);
-    } catch (err) {
-      console.error("xpUpdate (Login) Fehler:", err.message);
+  function activateMember(user, token, hash, expiresAt, attempt) {
+    const username = user.username;
+    const userId = String(user._id);
+    if (controls.get().maintenance && !isAdminId(userId)) {
+      if (socket.connected && socket.data.authAttempt === attempt) socket.emit("loginError", "Cucuri ist im Wartungsmodus.");
+      return null;
     }
+    for (const active of accountSockets(userId)) {
+      if (active.data.member.hash !== hash) returnToGuest(active);
+    }
+    if (!socket.connected || socket.data.authAttempt !== attempt) return null;
+    const member = { userId, hash, expiresAt, username };
+    socket.data.member = member;
+    socket.data.userId = userId;
+    socket.data.blockedIds = new Set((user.blockedUsers || []).map(String));
+    socket.data.sessionExpiryTimer = setTimeout(() => {
+      if (!sameMember(socket, member)) return;
+      returnToGuest(socket);
+      broadcastUserList();
+    }, Math.max(0, expiresAt.getTime() - Date.now())).unref();
+    sessions.set(socket.id, username);
+    socket.leave(GUEST_ROOM);
+    socket.join(MEMBER_ROOM);
+    socket.emit("loginSuccess", { username, token, isAdmin: isAdminId(userId), showUserLevels: user.showUserLevels === true });
+    soundboard.initialize(socket, user);
+    const { chatLocked, slowSeconds } = controls.get();
+    socket.emit("chatSettings", { chatLocked, slowSeconds });
+    socket.emit("communityFeatures", controls.get().features);
+    socket.emit("blockedUsers", []);
+    socket.emit("xpUpdate", progressionPayload(user.xp || 0, userId));
+    syncActivityXp();
+    return member;
+  }
 
+  async function memberHistoryPage(member, size = 50, before) {
+    const entries = await Message.find(before ? { _id: { $lt: before } } : {})
+      .select(chat.projection).sort({ _id: -1 }).limit(size + 1).lean();
+    const older = entries.length > size ? String(entries[size - 1]._id) : null;
+    const history = entries.slice(0, size).reverse();
+    const names = [...new Set(history.filter((m) => !m.kind).map((m) => m.username))];
+    const [banned, admin, originals] = await Promise.all([
+      User.find({ username: { $in: names }, $or: [{ isBanned: true }, { bannedUntil: { $gt: new Date() } }] }, "username").lean(),
+      adminId ? User.findById(adminId, "username").lean() : null,
+      chat.references(history),
+    ]);
+    if (!sameMember(socket, member)) return;
+    const bannedNames = new Set(banned.map(({ username }) => username));
+    const messages = history.filter((row) => chat.allows(socket, row)).map((row) => chat.packet(socket, row, originals))
+      .map((m) => m.kind ? m : {
+        ...m, isAdmin: admin?.username === m.username,
+        senderBanned: bannedNames.has(m.username) || (tempBans.get(m.username) || 0) > Date.now(),
+      });
+    return { messages, older };
+  }
+  async function loadMemberHistory(member) {
+    if (!sameMember(socket, member)) return;
     try {
-      const chatHistory = await Message.find().sort({ _id: -1 }).limit(100);
-      const histNames = [...new Set(chatHistory.map((m) => m.username))];
-      let bannedSet = new Set();
-      try {
-        const bannedDocs = await User.find(
-          { username: { $in: histNames }, isBanned: true },
-          "username",
-        ).lean();
-        bannedDocs.forEach((u) => bannedSet.add(u.username));
-      } catch (err) {
-        console.error("Fehler beim Bann-Check (Verlauf):", err.message);
-      }
-      socket.emit(
-        "loadHistory",
-        chatHistory.reverse().map((m) => ({
-          ...m.toObject(),
-          isAdmin: m.username === "Divo",
-          senderBanned:
-            bannedSet.has(m.username) ||
-            (tempBans.get(m.username) || 0) > Date.now(),
-        })),
-      );
+      const me = await User.findById(member.userId, "blockedUsers").lean();
+      const hidden = await User.find({ _id: { $in: me?.blockedUsers || [] } }, "username").lean();
+      if (!sameMember(socket, member)) return;
+      socket.data.blocks = new Set(hidden.map(({ username }) => username));
+      socket.data.blockedIds = new Set((me?.blockedUsers || []).map(String));
+      socket.emit("blockedUsers", [...socket.data.blocks]);
+      const page = await memberHistoryPage(member);
+      if (page) memberReply(socket)("loadHistory", page.messages, page.older);
 
-      socket.broadcast.emit("userJoined", username);
       broadcastUserList();
     } catch (err) {
-      console.error("Login-Folgefehler (Login bleibt gültig):", err.message);
+      console.error("Login-Folgefehler (Login bleibt gültig):", err.name);
     }
   }
+  socket.on("loadOlderHistory", async (payload, ack) => {
+    const member = socket.data.member;
+    const { before } = payload || {};
+    if (!member || typeof ack !== "function" || typeof before !== "string" ||
+      !mongoose.isObjectIdOrHexString(before)) return;
+    try {
+      const page = await memberHistoryPage(member, 50, before);
+      if (page && member.expiresAt.getTime() > Date.now()) ack(page);
+    } catch (error) {
+      if (sameMember(socket, member)) ack({ error: "Ältere Nachrichten konnten nicht geladen werden." });
+    }
+  });
 
   // ===== LOGIN =====
   socket.on("login", async (data) => {
-    if (mongoose.connection.readyState !== 1) {
+    if (!databaseInitialized || mongoose.connection.readyState !== 1) {
       return socket.emit(
         "loginError",
         "Verbindung zur Datenbank wird aufgebaut... Bitte kurz warten.",
       );
     }
 
-    const { username, password } = data;
-    if (typeof password !== "string" || !password)
-      return socket.emit(
-        "loginError",
-        "Falsche Daten oder Account existiert nicht!",
-      );
+    const attempt = ++socket.data.authAttempt;
+    const failed = (message) => {
+      if (socket.data.authAttempt === attempt && !socket.data.member) socket.emit("loginError", message);
+    };
+    const { username, password, remember } = data || {};
+    if (!isValidUsernameFormat(username) || typeof password !== "string" || !password || Buffer.byteLength(password) > 72)
+      return failed("Falsche Daten oder Account existiert nicht!");
     // Rate-Limit VOR bcrypt.compare (CPU-Schutz): 10 Fehlversuche pro
     // IP+Username → 15 Min Cooldown. Erfolgreicher Login setzt zurück.
-    const loginIp = clientIp(socket);
-    if (isLoginBlocked(loginIp, username))
-      return socket.emit(
-        "loginError",
-        "Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.",
-      );
+    const loginIp = clientIp(socket.request);
+    const loginKey = loginRateKey(loginIp, username);
+    if (!passwordAttempts(loginIp) || loginInFlight.has(loginKey) || isLoginBlocked(loginIp, username))
+      return failed("Zu viele Versuche. Bitte in 15 Minuten erneut versuchen.");
+    loginInFlight.add(loginKey);
     try {
       // Nur benötigte Felder laden (kleineres Payload als Voll-Dokument).
-      const user = await User.findOne({ username }, "password isBanned");
+      const user = await User.findOne({ username }, "username password isBanned bannedUntil xp showUserLevels approvalPending");
       if (!user) {
+        await bcrypt.compare(password, timingHash);
         recordLoginFail(loginIp, username);
-        return socket.emit(
-          "loginError",
-          "Falsche Daten oder Account existiert nicht!",
-        );
+        return failed("Falsche Daten oder Account existiert nicht!");
       }
       let passwordOk = false;
+      let passwordHash = user.password;
       if (isBcryptHash(user.password)) {
         passwordOk = await bcrypt.compare(password, user.password);
       } else {
@@ -1192,103 +1390,122 @@ io.on("connection", (socket) => {
         // Passwort auf bcrypt-Hash upgraden, sonst nichts ändern.
         if (password === user.password) {
           passwordOk = true;
-          await User.updateOne(
-            { username },
-            { $set: { password: await bcrypt.hash(password, BCRYPT_ROUNDS) } },
-          );
-        }
+          passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+        } else await bcrypt.compare(password, timingHash);
       }
       if (!passwordOk) {
         recordLoginFail(loginIp, username);
-        return socket.emit(
-          "loginError",
-          "Falsche Daten oder Account existiert nicht!",
-        );
+        return failed("Falsche Daten oder Account existiert nicht!");
       }
       resetLoginFails(loginIp, username);
-      if (user.isBanned)
-        return socket.emit("loginError", "Du wurdest gebannt.");
+      if (user.approvalPending) return failed("Dein Konto wartet auf die manuelle Freigabe.");
+      if (accountBlocked(user))
+        return failed("Du wurdest gebannt.");
 
-      const authToken = crypto.randomBytes(32).toString("hex");
-      await User.updateOne({ username }, { $set: { authToken } });
-
-      await completeLogin(username, authToken);
+      const { token, hash, expiresAt } = createSession(remember, undefined, hashSession);
+      const member = await withSessionWrite(user._id, async () => {
+        if (!socket.connected || socket.data.authAttempt !== attempt) return null;
+        if ((await controls.initialize()).maintenance && !isAdminId(user._id)) {
+          failed("Cucuri ist im Wartungsmodus.");
+          return null;
+        }
+        const account = await User.findOneAndUpdate(
+          { _id: user._id, username, password: user.password, ...blockFilter() },
+          { $set: { authTokenHash: hash, authExpiresAt: expiresAt, password: passwordHash }, $unset: { authToken: "" } },
+          { returnDocument: "after", projection: "username xp showUserLevels blockedUsers soundboardFavorites soundboardPreferencesVersion" },
+        ).lean();
+        if (!account) { failed("Konto ist nicht verfügbar."); return null; }
+        return activateMember(account, token, hash, expiresAt, attempt);
+      });
+      if (member) await loadMemberHistory(member);
     } catch (err) {
-      console.error("Login Fehler:", err.message);
-      socket.emit("loginError", "Datenbank-Fehler beim Login.");
+      console.error("Login Fehler:", err.name);
+      failed("Datenbank-Fehler beim Login.");
+    } finally {
+      loginInFlight.delete(loginKey);
     }
   });
 
   // ===== TOKEN-LOGIN ("Dieses Gerät merken") =====
   socket.on("loginWithToken", async (data) => {
-    if (mongoose.connection.readyState !== 1) {
+    if (!databaseInitialized || mongoose.connection.readyState !== 1) {
       return socket.emit(
         "loginError",
         "Verbindung zur Datenbank wird aufgebaut... Bitte kurz warten.",
       );
     }
 
+    const attempt = ++socket.data.authAttempt;
+    const failed = () => {
+      if (socket.data.authAttempt === attempt && !socket.data.member) {
+        socket.emit("loginError", "Sitzung abgelaufen. Bitte erneut einloggen.");
+      }
+    };
     const { username, token } = data || {};
-    if (!username || !token)
-      return socket.emit(
-        "loginError",
-        "Sitzung abgelaufen. Bitte erneut einloggen.",
-      );
+    if (!isValidUsernameFormat(username) || typeof token !== "string" || !TOKEN_FORMAT.test(token) ||
+        !sessionAttempts(clientIp(socket.request))) return failed();
+    const hash = hashSession(token);
+    if (logoutRevocations.has(hash)) return failed();
 
     try {
-      const user = await User.findOne({ username, authToken: token });
-      if (!user)
-        return socket.emit(
-          "loginError",
-          "Sitzung abgelaufen. Bitte erneut einloggen.",
-        );
-      if (user.isBanned)
-        return socket.emit("loginError", "Du wurdest gebannt.");
-
-      await completeLogin(username, token);
+      const user = await User.findOne({ username, ...validSessionFilter(hash) }, "_id").lean();
+      if (!user) return failed();
+      const member = await withSessionWrite(user._id, async () => {
+        if (logoutRevocations.has(hash) || socket.data.authAttempt !== attempt || !socket.connected) return null;
+        const account = await User.findOne({ _id: user._id, ...validSessionFilter(hash) },
+          "username xp showUserLevels blockedUsers authExpiresAt soundboardFavorites soundboardPreferencesVersion").lean();
+        if (!account || logoutRevocations.has(hash)) { failed(); return null; }
+        if ((await controls.initialize()).maintenance && !isAdminId(account._id)) {
+          failed();
+          return null;
+        }
+        return activateMember(account, token, hash, account.authExpiresAt, attempt);
+      });
+      if (member) await loadMemberHistory(member);
     } catch (err) {
-      console.error("Token-Login Fehler:", err.message);
-      socket.emit("loginError", "Datenbank-Fehler beim Login.");
+      console.error("Token-Login Fehler:", err.name);
+      failed();
     }
   });
 
   // ===== LOGOUT =====
-  socket.on("logout", async () => {
-    const username = sessions.get(socket.id);
-
-    try {
-      if (username) await User.updateOne({ username }, { $set: { authToken: null } });
-    } catch (err) {
-      console.error("Logout Fehler:", err.message);
+  socket.on("logout", async (ack) => {
+    const member = socket.data.member;
+    if (member) logoutRevocations.set(member.hash, member);
+    if (member) games.removeMember(member.userId);
+    returnToGuest(socket);
+    if (!member) {
+      if (typeof ack === "function") ack({ revoked: false });
+      return;
     }
-
-    leaveVoiceRoom(socket);
-    leaveWorld(socket);
-
-    if (username) {
-      sessions.delete(socket.id);
-      socket.broadcast.emit("userLeft", username);
-      broadcastUserList();
+    for (const active of accountSockets(member.userId)) {
+      if (active.data.member.hash === member.hash) returnToGuest(active);
     }
+    const revoked = await persistRevocation(member.hash, member);
+    if (typeof ack === "function") ack({ revoked });
+    broadcastUserList();
   });
 
   // ===== PROFILE =====
-  socket.on("getProfile", async ({ username }) => {
+  socket.on("getProfile", async (data) => {
+    const reply = memberReply(socket);
+    const { username } = data || {};
+    if (!isValidUsernameFormat(username)) return reply("profileData", { ok: false, message: "Profil nicht gefunden." });
     try {
-      const user = await User.findOne({ username }, "username bio color avatar isBanned xp");
+      const user = await User.findOne({ username, approvalPending: { $ne: true } }, "username bio color avatar isBanned bannedUntil xp");
       if (!user)
-        return socket.emit("profileData", { ok: false, message: "Profil nicht gefunden." });
-      const me = sessions.get(socket.id);
-      const prog = progressionPayload(user.xp || 0, user.username);
-      socket.emit("profileData", {
+        return reply("profileData", { ok: false, message: "Profil nicht gefunden." });
+      const isOwn = String(user._id) === socket.data.userId;
+      const prog = progressionPayload(user.xp || 0, user._id);
+      reply("profileData", {
         ok: true,
         username: user.username,
         bio: user.bio || "",
         color: user.color || null,
         avatar: user.avatar || null,
-        isOwn: me === user.username,
-        isAdmin: user.username === "Divo",
-        banned: user.isBanned === true,
+        isOwn,
+        isAdmin: isAdminId(user._id),
+        banned: accountBlocked(user),
         tempBanned: (tempBans.get(user.username) || 0) > Date.now(),
         xp: prog.xp,
         level: prog.level,
@@ -1299,500 +1516,127 @@ io.on("connection", (socket) => {
         nextRank: prog.nextRank,
       });
     } catch (err) {
-      console.error("getProfile Fehler:", err.message);
-      socket.emit("profileData", { ok: false, message: "Fehler beim Laden." });
+      console.error("getProfile Fehler:", err.name);
+      reply("profileData", { ok: false, message: "Fehler beim Laden." });
     }
   });
 
   socket.on("saveProfile", async (data) => {
-    const me = sessions.get(socket.id);
-    if (!me)
-      return socket.emit("profileSaved", { ok: false, message: "Nicht eingeloggt." });
+    const reply = memberReply(socket);
+    const member = socket.data.member;
+    if (!member)
+      return reply("profileSaved", { ok: false, message: "Nicht eingeloggt." });
 
     let { bio, color, avatar } = data || {};
     bio = typeof bio === "string" ? bio.trim().slice(0, 160) : "";
     if (color && !ALLOWED_COLORS.includes(color))
-      return socket.emit("profileSaved", { ok: false, message: "Ungültige Farbe." });
+      return reply("profileSaved", { ok: false, message: "Ungültige Farbe." });
     if (avatar && !ALLOWED_AVATARS.includes(avatar))
-      return socket.emit("profileSaved", { ok: false, message: "Ungültiger Avatar." });
+      return reply("profileSaved", { ok: false, message: "Ungültiger Avatar." });
 
     try {
-      await User.updateOne(
-        { username: me },
+      const result = await User.updateOne(
+        { _id: member.userId, ...validSessionFilter(member.hash) },
         { $set: { bio, color: color || null, avatar: avatar || null } },
       );
-      socket.emit("profileSaved", { ok: true });
+      reply("profileSaved", result.matchedCount ? { ok: true } : { ok: false, message: "Sitzung abgelaufen." });
     } catch (err) {
-      console.error("saveProfile Fehler:", err.message);
-      socket.emit("profileSaved", { ok: false, message: "Fehler beim Speichern." });
+      console.error("saveProfile Fehler:", err.name);
+      reply("profileSaved", { ok: false, message: "Fehler beim Speichern." });
     }
   });
 
-  // ===== ECONOMY (server-autoritativ: Beträge kommen nur aus Server-Registries) =====
-  socket.on("getEconomy", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    await emitEconomy(socket, username);
-  });
-
-  socket.on("shopOpen", async ({ shopId }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    const shop = SHOPS[shopId];
-    if (!shop) return socket.emit("shopResult", { ok: false, message: "Unbekannter Shop." });
-    socket.emit("shopData", {
-      shopId,
-      name: shop.name,
-      items: shop.items,
-      balance: await getBalance(username).catch(() => 0),
-    });
-  });
-
-  socket.on("shopBuy", async ({ shopId, itemId }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return socket.emit("shopResult", { ok: false, message: "Nicht eingeloggt." });
+  socket.on("setLevelVisibility", async (enabled) => {
+    const reply = memberReply(socket);
+    const id = socket.data.userId;
+    if (!id || typeof enabled !== "boolean") return;
     try {
-      const shop = SHOPS[shopId];
-      const item = shop && shop.items.find((i) => i.id === itemId);
-      if (!item) return socket.emit("shopResult", { ok: false, message: "Unbekanntes Item." });
-      const spent = await spendCoins(username, item.price, `shop:${shopId}:${itemId}`);
-      if (!spent.ok) return socket.emit("shopResult", { ok: false, message: spent.message });
-      await addInventory(username, item.id, 1);
-      socket.emit("shopResult", { ok: true, message: `${item.name} gekauft (-${item.price} 🪙).` });
-      await emitEconomy(socket, username);
-    } catch (err) {
-      console.error("shopBuy Fehler:", err.message);
-      socket.emit("shopResult", { ok: false, message: "Fehler beim Kauf." });
-    }
-  });
-
-  // ===== JOBS: ein aktiver Job je User, Rang-Gates, serverseitig validiert =====
-  function jobPublicView(job, prog) {
-    const locked = prog.level < RANKS[job.minRank].minLevel;
-    const needsBuildingBlocked = job.needsBuilding && cityStatusCache.get(job.needsBuilding) !== "completed";
-    return {
-      id: job.id,
-      name: job.name,
-      desc: job.desc,
-      reward: job.reward,
-      xp: job.xp,
-      minRankName: RANKS[job.minRank].name,
-      minRankColor: RANKS[job.minRank].color,
-      minLevel: RANKS[job.minRank].minLevel,
-      locked,
-      needsBuildingBlocked: Boolean(needsBuildingBlocked),
-      needsBuildingName: job.needsBuilding === "cafe" ? "Café" : job.needsBuilding,
-    };
-  }
-
-  socket.on("jobList", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    try {
-      const doc = await User.findOne({ username }, "xp").lean();
-      const prog = progressionPayload(doc?.xp || 0, username);
-      socket.emit("jobListData", {
-        jobs: JOBS.map((j) => jobPublicView(j, prog)),
-        activeJob: activeJobs.get(username) || null,
-        prog,
-      });
-    } catch (err) {
-      console.error("jobList Fehler:", err.message);
-    }
-  });
-
-  socket.on("jobState", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    socket.emit("jobUpdate", { job: activeJobs.get(username) || null });
-  });
-
-  socket.on("jobStart", async ({ jobId }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return socket.emit("jobResult", { ok: false, message: "Nicht eingeloggt." });
-    try {
-      if (activeJobs.has(username))
-        return socket.emit("jobResult", { ok: false, message: "Du hast bereits einen aktiven Auftrag." });
-      const jobDef = JOBS.find((j) => j.id === jobId);
-      if (!jobDef) return socket.emit("jobResult", { ok: false, message: "Unbekannter Job." });
-      const doc = await User.findOne({ username }, "xp").lean();
-      if (!doc) return socket.emit("jobResult", { ok: false, message: "User nicht gefunden." });
-      const prog = progressionPayload(doc.xp || 0, username);
-      if (prog.level < RANKS[jobDef.minRank].minLevel)
-        return socket.emit("jobResult", { ok: false, message: `${jobDef.name} braucht Rang ${RANKS[jobDef.minRank].name}.` });
-      if (jobDef.needsBuilding && cityStatusCache.get(jobDef.needsBuilding) !== "completed")
-        return socket.emit("jobResult", { ok: false, message: `${jobDef.name} ist erst verfügbar, wenn das Gebäude steht.` });
-      const spotIds = jobDef.spots.filter((id) => {
-        const s = JOB_SPOTS[id];
-        return s && (!jobDef.needsBuilding || s.zone !== jobDef.needsBuilding || cityStatusCache.get(jobDef.needsBuilding) === "completed");
-      });
-      const usable = spotIds.length ? spotIds : jobDef.spots;
-      const spotId = usable[Math.floor(Math.random() * usable.length)];
-      const spot = JOB_SPOTS[spotId];
-      const job = {
-        jobId: jobDef.id,
-        name: jobDef.name,
-        spotId,
-        room: spot.room,
-        zone: spot.zone,
-        targetX: spot.x,
-        targetY: spot.y,
-        targetLabel: spot.label,
-        reward: jobDef.reward,
-        xp: jobDef.xp,
-        // Paketbote liefert 3 Pakete für die volle Belohnung, alle anderen 1 Ziel
-        need: jobDef.id === "delivery" ? 3 : 1,
-        done: 0,
-        startedAt: Date.now(),
-        legStartedAt: Date.now(),
-      };
-      activeJobs.set(username, job);
-      socket.emit("jobResult", { ok: true, message: "Auftrag angenommen!" });
-      socket.emit("jobUpdate", { job });
-    } catch (err) {
-      console.error("jobStart Fehler:", err.message);
-      socket.emit("jobResult", { ok: false, message: "Fehler beim Starten." });
-    }
-  });
-
-  socket.on("jobAbandon", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    if (activeJobs.delete(username)) {
-      socket.emit("jobUpdate", { job: null });
-      socket.emit("jobResult", { ok: true, message: "Auftrag abgebrochen." });
-    }
-  });
-
-  socket.on("jobComplete", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return socket.emit("jobResult", { ok: false, message: "Nicht eingeloggt." });
-    try {
-      const job = activeJobs.get(username);
-      if (!job) return socket.emit("jobResult", { ok: false, message: "Kein aktiver Auftrag." });
-      if (Date.now() - job.legStartedAt < 4000)
-        return socket.emit("jobResult", { ok: false, message: "Das ging zu schnell – Auftrag abgelehnt." });
-      const spot = JOB_SPOTS[job.spotId];
-      if (!spot) {
-        activeJobs.delete(username);
-        return socket.emit("jobResult", { ok: false, message: "Auftrag ungültig." });
-      }
-      const presence = worldUsers.get(socket.id);
-      if (!presence) return socket.emit("jobResult", { ok: false, message: "Du bist nicht in der Welt." });
-      const dx = presence.x - spot.x, dy = presence.y - spot.y;
-      if (presence.zone !== spot.zone || presence.room !== spot.room || dx * dx + dy * dy > 160 * 160)
-        return socket.emit("jobResult", { ok: false, message: `Du musst am Ziel sein (${spot.label}).` });
-      job.done += 1;
-      const jobDef = JOBS.find((j) => j.id === job.jobId);
-      if (job.done < (job.need || 1)) {
-        // Nächstes Ziel aus derselben Job-Liste (Meilenstein, Auszahlung am Ende)
-        const pool = jobDef ? jobDef.spots.filter((id) => JOB_SPOTS[id]) : [];
-        const nextId = pool.length ? pool[Math.floor(Math.random() * pool.length)] : job.spotId;
-        const next = JOB_SPOTS[nextId];
-        job.spotId = nextId;
-        job.room = next.room;
-        job.zone = next.zone;
-        job.targetX = next.x;
-        job.targetY = next.y;
-        job.targetLabel = next.label;
-        job.legStartedAt = Date.now();
-        socket.emit("jobResult", { ok: true, message: `Paket ${job.done}/${job.need} abgegeben — weiter geht's!` });
-        socket.emit("jobUpdate", { job });
-        return;
-      }
-      activeJobs.delete(username); // genau einmal auszahlen
-      await earnCoins(username, job.reward, `job:${job.jobId}:${job.spotId}`);
-      const prog = await awardXp(username, job.xp);
-      socket.emit("jobResult", { ok: true, message: `Auftrag erledigt! +${job.reward} 🪙 +${job.xp} XP` });
-      socket.emit("jobUpdate", { job: null, completed: { reward: job.reward, xp: job.xp, leveledUp: Boolean(prog?.leveledUp) } });
-      await emitEconomy(socket, username);
-    } catch (err) {
-      console.error("jobComplete Fehler:", err.message);
-      socket.emit("jobResult", { ok: false, message: "Fehler beim Abschließen." });
-    }
-  });
-
-  // ===== LEADERBOARD: Top 10 nach XP =====
-  socket.on("getLeaderboard", async () => {
-    try {
-      const top = await User.find({}, "username xp color avatar isBanned")
-        .sort({ xp: -1, coins: -1 })
-        .limit(10)
-        .lean();
-      socket.emit("leaderboardData", {
-        list: top.map((u) => ({
-          username: u.username,
-          color: u.color || null,
-          avatar: u.avatar || null,
-          banned: u.isBanned === true,
-          ...progressionPayload(u.xp || 0, u.username),
-        })),
-      });
-    } catch (err) {
-      console.error("getLeaderboard Fehler:", err.message);
-      socket.emit("leaderboardData", { list: [] });
-    }
-  });
-
-  // ===== CITY: Beiträge + Gebäude, persistent in MongoDB =====
-  socket.on("cityInfo", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    try {
-      socket.emit("cityData", await cityPayload(username));
-    } catch (err) {
-      console.error("cityInfo Fehler:", err.message);
-    }
-  });
-
-  socket.on("cityContribute", async ({ projectId, amount }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return socket.emit("cityResult", { ok: false, message: "Nicht eingeloggt." });
-    try {
-      const project = CITY_PROJECTS.find((p) => p.id === projectId);
-      if (!project) return socket.emit("cityResult", { ok: false, message: "Unbekanntes Projekt." });
-      if (!isValidAmount(amount))
-        return socket.emit("cityResult", { ok: false, message: "Ungültiger Betrag." });
-      const state = await CityState.findOne({ projectId });
-      if (!state || state.status === "completed")
-        return socket.emit("cityResult", { ok: false, message: "Projekt bereits fertig." });
-      if (state.total >= project.cost)
-        return socket.emit("cityResult", { ok: false, message: "Projekt bereits finanziert." });
-      const give = Math.min(amount, project.cost - state.total);
-      const spent = await spendCoins(username, give, `city:${projectId}`);
-      if (!spent.ok) return socket.emit("cityResult", { ok: false, message: spent.message });
-      const updated = await CityState.findOneAndUpdate(
-        { projectId },
-        { $inc: { total: give }, $push: { contributions: { user: username, amount: give } }, $set: { updatedAt: new Date() } },
-        { new: true },
-      ).lean();
-      socket.emit("cityResult", { ok: true, message: `${give} 🪙 beigetragen. Danke!` });
-      await emitEconomy(socket, username);
-      if (updated && updated.total >= project.cost && updated.status !== "completed") {
-        await CityState.updateOne({ projectId }, { $set: { status: "completed" } });
-        cityStatusCache.set(projectId, "completed");
-        io.emit("buildingUpdate", { building: { id: project.id } });
-      }
-      await broadcastCity();
-    } catch (err) {
-      console.error("cityContribute Fehler:", err.message);
-      socket.emit("cityResult", { ok: false, message: "Fehler beim Beitragen." });
-    }
-  });
-
-  // ===== HUNGER: Essen aus dem Inventar =====
-  socket.on("eatItem", async ({ itemId }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return socket.emit("hungerResult", { ok: false, message: "Nicht eingeloggt." });
-    const restore = EDIBLE[itemId];
-    if (!restore) return socket.emit("hungerResult", { ok: false, message: "Das kann man nicht essen." });
-    try {
-      const user = await User.findOne({ username }, "inventory hunger hungerUpdatedAt bitten");
-      if (!user) return socket.emit("hungerResult", { ok: false, message: "User nicht gefunden." });
-      const line = (user.inventory || []).find((l) => l.id === itemId);
-      if (!line || (line.qty || 0) < 1) return socket.emit("hungerResult", { ok: false, message: "Nichts davon im Inventar." });
-      line.qty -= 1;
-      if (line.qty <= 0) user.inventory = user.inventory.filter((l) => l.id !== itemId);
-      const nv = Math.min(100, decayedHunger(user) + restore);
-      user.hunger = nv;
-      user.hungerUpdatedAt = new Date();
-      const wasBitten = user.bitten === true;
-      if (user.bitten && nv >= 50) user.bitten = false;
-      await user.save();
-      hungerCache.set(username, { v: nv, at: Date.now() });
-      socket.emit("hungerResult", { ok: true, message: `Mmh! +${restore} Hunger gegessen.` });
-      socket.emit("hungerUpdate", { hunger: Math.round(nv) });
-      await emitEconomy(socket, username);
-      if (wasBitten && !user.bitten) {
-        for (const rec of worldUsers.values()) {
-          if (rec.username === username) rec.zombie = false;
-        }
-        broadcastWorld();
-        systemChat(`💚 ${username} hat sich vom Zombie-Biss erholt!`);
+      const result = await User.updateOne({ _id: id, ...validSessionFilter(socket.data.member.hash) }, { $set: { showUserLevels: enabled } });
+      if (result.matchedCount) {
+        for (const active of accountSockets(id)) active.emit("levelVisibility", enabled);
       }
     } catch (err) {
-      console.error("eatItem Fehler:", err.message);
-      socket.emit("hungerResult", { ok: false, message: "Fehler beim Essen." });
+      console.error("Levelanzeige konnte nicht gespeichert werden:", err.name);
+      reply("levelVisibilityError");
     }
   });
 
-  // ===== STROM: Kasten im Park reparieren (nur während Blackout) =====
-  socket.on("powerFix", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    if (!blackout.active) return socket.emit("worldError", "Der Strom läuft bereits wieder.");
-    const presence = worldUsers.get(socket.id);
-    if (!presence || presence.zone !== "city") return socket.emit("worldError", "Du musst dafür draußen am Stromkasten im Park stehen.");
-    const dx = presence.x - POWER_BOX.x, dy = presence.y - POWER_BOX.y;
-    if (dx * dx + dy * dy > 120 * 120) return socket.emit("worldError", "Geh näher an den Stromkasten heran.");
-    endBlackout(username);
+  socket.on("reportMessage", async (data) => {
+    const reply = memberReply(socket);
+    const member = socket.data.member;
+    if (!member) return;
+    const { messageId, reason } = data || {};
+    if (typeof messageId !== "string" || !mongoose.isObjectIdOrHexString(messageId) ||
+        typeof reason !== "string" || !reason.trim() || reason.length > 240) return reply("moderationFeedback", "Ungültige Meldung.");
     try {
-      await earnCoins(username, 30, "powerfix");
-      await awardXp(username, 25);
-      for (const [sid, uname] of sessions) {
-        if (uname !== username) continue;
-        const s = io.sockets.sockets.get(sid);
-        if (s) emitEconomy(s, username);
+      const message = await Message.findOne({ _id: messageId, kind: { $exists: false } }, "username").lean();
+      if (!message || !sameMember(socket, member) || socket.data.blocks?.has(message.username)) {
+        return reply("moderationFeedback", "Nachricht nicht verfügbar.");
       }
-    } catch (err) {
-      console.error("powerFix Fehler:", err.message);
-    }
-    systemChat(`⚡ ${username} hat den Strom wieder eingeschaltet! (+30 🪙 +25 XP)`, "#ffd166");
-  });
-
-  // ===== BODEN-ITEMS: ablegen + aufheben =====
-  socket.on("itemDrop", async ({ itemId, qty }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    const n = Math.floor(Number(qty));
-    if (!ITEM_CATALOG[itemId] || !Number.isInteger(n) || n < 1 || n > 99) return socket.emit("worldError", "Das kann man nicht ablegen.");
-    const presence = worldUsers.get(socket.id);
-    if (!presence) return socket.emit("worldError", "Du bist nicht in der Welt.");
-    try {
-      await removeInventory(username, itemId, n);
-      const id = crypto.randomBytes(6).toString("hex");
-      groundDrops.set(id, {
-        id, itemId, qty: n,
-        x: Math.round(presence.x), y: Math.round(presence.y),
-        zone: presence.zone, room: presence.room,
-        by: username, at: Date.now(),
-      });
-      broadcastGround();
-      await emitEconomy(socket, username);
-    } catch (err) {
-      socket.emit("worldError", "Ablegen fehlgeschlagen — hast du genug davon?");
+      await controls.reports.updateOne({ messageId, reporter: member.userId },
+        { $setOnInsert: { messageId, reporter: member.userId, username: message.username, reason: reason.trim(), status: "open", at: new Date() } },
+        { upsert: true });
+      reply("moderationFeedback", "Meldung an die Moderation gesendet.");
+    } catch (error) {
+      reply("moderationFeedback", error.code === 11000 ? "Nachricht wurde bereits gemeldet." : "Meldung konnte nicht gespeichert werden.");
     }
   });
 
-  socket.on("itemPickup", async ({ dropId }) => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    const d = groundDrops.get(dropId);
-    if (!d) return;
-    const presence = worldUsers.get(socket.id);
-    if (!presence || presence.zone !== d.zone || Math.hypot(presence.x - d.x, presence.y - d.y) > 70) {
-      return socket.emit("worldError", "Du bist zu weit weg vom Gegenstand.");
-    }
-    groundDrops.delete(dropId);
+  socket.on("setUserBlocked", async (data) => {
+    const reply = memberReply(socket);
+    const member = socket.data.member;
+    const { username, blocked } = data || {};
+    if (!member || !isValidUsernameFormat(username) || typeof blocked !== "boolean") return;
     try {
-      await addInventory(username, d.itemId, d.qty);
-      broadcastGround();
-      await emitEconomy(socket, username);
-    } catch (err) {
-      console.error("itemPickup Fehler:", err.message);
-    }
-  });
-
-  // ===== ADMIN: Account löschen (nur Divo) =====
-  socket.on("adminDeleteUser", async ({ username }) => {
-    const caller = sessions.get(socket.id);
-    if (caller !== "Divo") return socket.emit("adminActionResult", { ok: false, message: "Kein Admin." });
-    if (!username || typeof username !== "string" || username === "Divo") {
-      return socket.emit("adminActionResult", { ok: false, message: "Dieser Account kann nicht gelöscht werden." });
-    }
-    try {
-      const res = await User.deleteOne({ username });
-      if (!res.deletedCount) return socket.emit("adminActionResult", { ok: false, message: "User nicht gefunden." });
-      await Message.deleteMany({ username });
-      for (const [sid, uname] of [...sessions]) {
-        if (uname !== username) continue;
-        const s = io.sockets.sockets.get(sid);
-        sessions.delete(sid);
-        if (s) { leaveVoiceRoom(s); leaveWorld(s); s.disconnect(true); }
+      const target = await User.findOne({ username }, "_id").lean();
+      if (!target || String(target._id) === member.userId || !sameMember(socket, member)) return;
+      const settings = await User.findOneAndUpdate({ _id: member.userId, ...validSessionFilter(member.hash) },
+        { [blocked ? "$addToSet" : "$pull"]: { blockedUsers: target._id } }, { returnDocument: "after", projection: { blockedUsers: 1 } }).lean();
+      if (!settings) return;
+      const hidden = await User.find({ _id: { $in: settings.blockedUsers || [] } }, "username").lean();
+      games.updateBlocks(member.userId, settings.blockedUsers || []);
+      for (const active of accountSockets(member.userId)) {
+        active.data.blocks = new Set(hidden.map((user) => user.username));
+        active.data.blockedIds = new Set((settings.blockedUsers || []).map(String));
+        screenShare.refresh(active);
+        active.emit("blockedUsers", [...active.data.blocks]);
       }
-      hungerCache.delete(username);
-      broadcastUserList();
-      socket.emit("adminActionResult", { ok: true, message: `Account "${username}" gelöscht.` });
-    } catch (err) {
-      console.error("adminDeleteUser Fehler:", err.message);
-      socket.emit("adminActionResult", { ok: false, message: "Fehler beim Löschen." });
-    }
-  });
-
-  // ===== ADMIN ECONOMY/XP (nur Divo, server-autoritativ) =====
-  socket.on("adminEconomy", async ({ target, action, amount }) => {
-    const caller = sessions.get(socket.id);
-    if (caller !== "Divo") return socket.emit("adminEconomyResult", { ok: false, message: "Kein Admin." });
-    if (!target || !["set", "add", "remove", "setXp", "addXp", "removeXp"].includes(action))
-      return socket.emit("adminEconomyResult", { ok: false, message: "Ungültige Aktion." });
-    if (!Number.isFinite(amount) || !Number.isInteger(amount) || amount < 0 || amount > 1000000)
-      return socket.emit("adminEconomyResult", { ok: false, message: "Ungültiger Betrag (0–1000000)." });
-    try {
-      const user = await User.findOne({ username: target });
-      if (!user) return socket.emit("adminEconomyResult", { ok: false, message: "Spieler nicht gefunden." });
-      let newBalance;
-      let prog = null;
-      if (action === "set") {
-        if (amount < 0) return socket.emit("adminEconomyResult", { ok: false, message: "Negativer Stand nicht erlaubt." });
-        user.coins = amount;
-        await user.save();
-        newBalance = amount;
-      } else if (action === "add") {
-        newBalance = await earnCoins(target, amount, `admin:add:${caller}`);
-      } else if (action === "remove") {
-        const res = await spendCoins(target, amount, `admin:remove:${caller}`);
-        if (!res.ok) return socket.emit("adminEconomyResult", { ok: false, message: res.message });
-        newBalance = res.balance;
-      } else if (action === "setXp") {
-        prog = await setXp(target, amount);
-        newBalance = prog ? prog.xp : null;
-      } else if (action === "addXp") {
-        prog = await awardXp(target, amount);
-        newBalance = prog ? prog.xp : null;
-      } else if (action === "removeXp") {
-        prog = await awardXp(target, -amount);
-        newBalance = prog ? prog.xp : null;
-      }
-      socket.emit("adminEconomyResult", { ok: true, message: `${target}: ${newBalance}${action.toLowerCase().includes("xp") ? " XP" : " 🪙"}`, balance: newBalance });
-      // Betroffenen live aktualisieren, falls online
-      for (const [sid, uname] of sessions) {
-        if (uname !== target) continue;
-        const s = io.sockets.sockets.get(sid);
-        if (!s) continue;
-        if (prog) {
-          s.data.prog = prog;
-          s.emit("xpUpdate", prog);
-        } else {
-          emitEconomy(s, target);
-        }
-      }
-    } catch (err) {
-      console.error("adminEconomy Fehler:", err.message);
-      socket.emit("adminEconomyResult", { ok: false, message: "Fehler." });
+      reply("moderationFeedback", blocked ? "Profil und Voice lokal stummgeschaltet." : "Blockierung aufgehoben.");
+    } catch {
+      reply("moderationFeedback", "Blockierung konnte nicht gespeichert werden.");
     }
   });
 
   // ===== CHAT MESSAGE =====
-  socket.on("chatMessage", async (msg) => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
+  socket.on("chatMessage", async (payload) => {
+    const member = socket.data.member;
+    if (!member) return;
+    const { userId } = member;
 
     try {
-      const user = await User.findOne({ username }, "isBanned avatar color");
-      if (!user || user.isBanned) return;
+      const user = await User.findOne({ _id: userId, ...validSessionFilter(member.hash) }, "username avatar color chatBlockedUntil").lean();
+      if (!user || !sameMember(socket, member)) return;
+      const username = user.username;
       if ((tempBans.get(username) || 0) > Date.now()) return; // temporär stummgeschaltet
 
-      const timestamp = new Date().toLocaleTimeString("de-DE", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+      const timestamp = chatTime();
+      const denied = controls.admitChat(userId, user, isAdminId(userId));
+      if (denied) return socket.emit("moderationFeedback", denied);
+      const { msg, replyTo, replyRecipient, mentions, error } = await chat.body(socket, payload);
+      if (!sameMember(socket, member)) return;
+      if (error) return socket.emit("moderationFeedback", error);
 
-      if (username !== "Divo" && isSpam(username, msg)) {
+      if (isSpam(username, msg)) {
         tempBans.set(username, Date.now() + SPAM_BAN_MS);
         recentMsgs.delete(username);
         kickUserFromVoice(username);
-        io.emit("chatMessage", {
-          username: "System",
-          msg: `${username} wurde wegen Spam für 2 Minuten stummgeschaltet (Chat + Voice).`,
+        io.to(MEMBER_ROOM).emit("chatNotice", {
+          kind: "moderation",
+          subject: username,
           timestamp,
-          color: "#ff8d98",
-          avatar: "🚨",
+          sentAt: Date.now(),
         });
         broadcastUserList(); // Lobby sofort rot markieren
-        setTimeout(() => {
-          if ((tempBans.get(username) || 0) <= Date.now())
-            tempBans.delete(username);
-        }, SPAM_BAN_MS + 1000);
         return;
       }
 
@@ -1802,181 +1646,120 @@ io.on("connection", (socket) => {
         timestamp,
         avatar: user.avatar || null,
         color: user.color || null,
-        isAdmin: username === "Divo",
+        isAdmin: isAdminId(userId),
       };
 
-      const newMsg = new Message(messageData);
+      const newMsg = new Message({ ...messageData, authorId: userId, replyTo, mentions });
       await newMsg.save();
+      guestActivity.mark();
+      const row = { ...newMsg.toObject(), isAdmin: messageData.isAdmin };
+      chat.publish("chatMessage", row, await chat.references([row]));
+      chat.deliverNotifications(socket, row, replyRecipient);
 
-      io.emit("chatMessage", {
-        ...messageData,
-        _id: newMsg._id.toString(),
-      });
+      updateXp(userId, "add", CHAT_XP, { chatAt: new Date(Date.now()) }).catch(reportActivityError);
+      await trimChatHistory();
+    } catch (err) {
+      console.error("Fehler beim Speichern der Nachricht:", err.name);
+    }
+  });
 
-      const count = await Message.countDocuments();
-      if (count > 100) {
-        const oldestMsg = await Message.findOne().sort({ _id: 1 });
-        if (oldestMsg) await Message.findByIdAndDelete(oldestMsg._id);
+  // Frühere Socket-Clients nutzen dieselben Berechtigungen und denselben Audit-Pfad.
+  const legacyAdminActions = {
+    adminDeleteUser: ["user.delete", "adminActionResult"],
+    adminXp: ["user.xp", "adminXpResult"],
+    adminToggleBan: ["user.ban", "adminActionResult"],
+    adminRenameUser: ["user.rename", "adminActionResult"],
+    adminClearChat: ["chat.clear", "adminActionResult"],
+    adminDeleteMessage: ["chat.delete", "adminActionResult"],
+  };
+  for (const [event, [action, response]] of Object.entries(legacyAdminActions)) {
+    socket.on(event, async (input) => {
+      const reply = memberReply(socket);
+      if (!await adminAuthorized(socket)) return reply(response, { ok: false, message: "Kein Admin." });
+      const actor = socket.data.member;
+      const body = { ...input };
+      try {
+        if (action.startsWith("user.")) {
+          const username = body.username || body.target || body.oldName;
+          if (!isValidUsernameFormat(username)) throw new Error("Ungültiger Benutzername.");
+          const target = await User.findOne({ username }, "isBanned bannedUntil").lean();
+          if (!target) throw new Error("Konto nicht gefunden.");
+          body.id = String(target._id);
+          if (event === "adminRenameUser") body.name = body.newName;
+          if (event === "adminToggleBan") body.mode = accountBlocked(target) ? "off" : "permanent";
+        }
+        if (!sameMember(socket, actor)) return;
+        const result = await adminCenter.execute(actor.userId, action, body);
+        reply(response, { ok: true, message: result.label, ...result.data });
+      } catch {
+        reply(response, { ok: false, message: "Aktion abgelehnt." });
       }
-    } catch (err) {
-      console.error("Fehler beim Speichern der Nachricht:", err.message);
-    }
-  });
-
-  // ===== ADMIN EVENTS =====
-  socket.on("adminToggleBan", async ({ username }) => {
-    const caller = sessions.get(socket.id);
-    if (caller !== "Divo") return;
-
-    try {
-      const user = await User.findOne({ username });
-      if (!user) {
-        return socket.emit("adminActionResult", {
-          ok: false,
-          message: "User nicht gefunden.",
-        });
-      }
-
-      user.isBanned = !user.isBanned;
-      await user.save();
-
-      broadcastUserList(); // Lobby sofort umfärben
-      if (user.isBanned) kickUserFromVoice(username); // sofort aus Voice werfen
-
-      socket.emit("adminActionResult", {
-        ok: true,
-        message: `Bann für ${username}: ${user.isBanned ? "aktiv" : "inaktiv"}.`,
-      });
-    } catch (err) {
-      console.error("adminToggleBan Fehler:", err.message);
-      socket.emit("adminActionResult", {
-        ok: false,
-        message: "Fehler beim Bann.",
-      });
-    }
-  });
-
-  socket.on("adminRenameUser", async ({ oldName, newName }) => {
-    const caller = sessions.get(socket.id);
-    if (caller !== "Divo") return;
-
-    try {
-      const user = await User.findOne({ username: oldName });
-      if (!user) {
-        return socket.emit("adminActionResult", {
-          ok: false,
-          message: "User nicht gefunden.",
-        });
-      }
-
-      user.username = newName;
-      await user.save();
-
-      socket.emit("adminActionResult", {
-        ok: true,
-        message: `Name geändert: ${oldName} → ${newName}`,
-      });
-
-      broadcastUserList();
-    } catch (err) {
-      console.error("adminRenameUser Fehler:", err.message);
-      socket.emit("adminActionResult", {
-        ok: false,
-        message: "Fehler beim Umbenennen.",
-      });
-    }
-  });
-
-  socket.on("adminClearChat", async () => {
-    const caller = sessions.get(socket.id);
-    if (caller !== "Divo") return;
-
-    try {
-      await Message.deleteMany({});
-      io.emit("loadHistory", []);
-      socket.emit("adminActionResult", {
-        ok: true,
-        message: "Gesamter Chat gelöscht.",
-      });
-    } catch (err) {
-      console.error("adminClearChat Fehler:", err.message);
-      socket.emit("adminActionResult", {
-        ok: false,
-        message: "Fehler beim Löschen.",
-      });
-    }
-  });
-
-  socket.on("adminDeleteMessage", async ({ id }) => {
-    const caller = sessions.get(socket.id);
-    if (caller !== "Divo") return;
-
-    try {
-      if (!id) {
-        return socket.emit("adminActionResult", {
-          ok: false,
-          message: "Nachrichten-ID fehlt.",
-        });
-      }
-
-      await Message.findByIdAndDelete(id);
-      io.emit("adminMessageDeleted", { id });
-      socket.emit("adminActionResult", {
-        ok: true,
-        message: "Nachricht gelöscht.",
-      });
-    } catch (err) {
-      console.error("adminDeleteMessage Fehler:", err.message);
-      socket.emit("adminActionResult", {
-        ok: false,
-        message: "Fehler beim Löschen der Nachricht.",
-      });
-    }
-  });
+    });
+  }
 
   // ===== VOICE SIGNALING (WebRTC) =====
   socket.on("getVoiceRooms", async () => {
+    const reply = memberReply(socket);
     try {
       const rooms = await VoiceRoom.find().sort({ isDefault: -1, createdAt: 1 }).lean();
-      socket.emit("voiceRoomsList", rooms);
+      if (socket.data.member) reply("voiceConfig", voiceConfiguration());
+      reply("voiceRoomsList", rooms);
     } catch (err) {
-      console.error("getVoiceRooms Fehler:", err.message);
-      socket.emit("voiceRoomsList", []);
+      console.error("getVoiceRooms Fehler:", err.name);
+      reply("voiceRoomsList", []);
     }
   });
 
-  socket.on("joinVoiceRoom", async ({ roomId }) => {
+  socket.on("joinVoiceRoom", async (data) => {
+    const reply = memberReply(socket);
+    const { roomId } = data || {};
+    const member = socket.data.member;
     const username = sessions.get(socket.id);
-    if (!roomId || !username) return;
+    const userId = socket.data.userId;
+    if (typeof roomId !== "string" || !mongoose.isObjectIdOrHexString(roomId) || !username || !userId) return;
+    const version = (socket.data.voiceJoinVersion || 0) + 1;
+    const moderationVersion = voiceModerationVersion;
+    socket.data.voiceJoinVersion = version;
 
     const bannedUntil = tempBans.get(username) || 0;
     if (bannedUntil > Date.now()) {
       const secs = Math.ceil((bannedUntil - Date.now()) / 1000);
-      return socket.emit(
+      return reply(
         "voiceError",
         `Wegen Spam noch ${secs} Sekunden für Voice gesperrt.`,
       );
     }
 
+    let room, allowed;
     try {
-      const banDoc = await User.findOne({ username }, "isBanned").lean();
-      if (banDoc?.isBanned)
-        return socket.emit(
+      allowed = await User.findOne({ _id: userId, ...validSessionFilter(member.hash) }, "voiceBlockedUntil soundboardDisabled").lean();
+      if (!allowed)
+        return reply(
           "voiceError",
           "Du wurdest gebannt und kannst Voice nicht nutzen.",
         );
+      if (activeUntil(allowed.voiceBlockedUntil)) return reply("voiceError", "Voice ist für dich vorübergehend gesperrt.");
+      room = await VoiceRoom.findById(roomId).lean();
     } catch (err) {
-      console.error("Voice-Banncheck Fehler:", err.message);
+      console.error("Voice-Raum konnte nicht geprüft werden:", err.name);
+      return reply("voiceError", "Der Voice-Raum ist gerade nicht verfügbar.");
     }
+    if (!sameMember(socket, member) || socket.data.voiceJoinVersion !== version ||
+        (tempBans.get(username) || 0) > Date.now()) return;
+    if (!room) return reply("voiceError", "Der Voice-Raum wurde nicht gefunden.");
+    if (room.locked || moderationVersion !== voiceModerationVersion) return reply("voiceError", "Raum ist gesperrt oder wurde geändert.");
 
-    const room = await VoiceRoom.findById(roomId).lean();
-    if (!room) return socket.emit("voiceError", "Der Voice-Raum wurde nicht gefunden.");
-
-    if (socket.data.voiceRoomId === roomId) return;
+    if (socket.data.voiceRoomId === roomId) {
+      reply("voicePeers", []);
+      soundboard.state(socket);
+      return;
+    }
     leaveVoiceRoom(socket);
 
     socket.data.voiceRoomId = roomId;
     socket.data.voiceUsername = username;
+    socket.data.voiceSoundboard = { roomDisabled: room.soundboardDisabled, userDisabled: allowed.soundboardDisabled,
+      voiceBlockedUntil: allowed.voiceBlockedUntil, version: socket.data.voiceJoinVersion };
 
     if (!voiceRoomsUsers.has(roomId)) {
       voiceRoomsUsers.set(roomId, new Set());
@@ -1987,8 +1770,11 @@ io.on("connection", (socket) => {
 
     set.add(socket.id);
     socket.join(`voice-${roomId}`);
+    syncActivityXp();
 
-    socket.emit("voicePeers", existingPeers);
+    reply("voicePeers", existingPeers);
+    soundboard.state(socket);
+    screenShare.state(socket);
 
     socket.to(`voice-${roomId}`).emit("userJoinedVoice", {
       socketId: socket.id,
@@ -1999,157 +1785,53 @@ io.on("connection", (socket) => {
 
   socket.on("leaveVoiceRoom", () => leaveVoiceRoom(socket));
 
-  socket.on("offer", ({ targetId, offer }) => {
-    io.to(targetId).emit("offer", { fromId: socket.id, offer });
+  socket.on("offer", (data) => {
+    const { targetId, offer } = data || {};
+    const description = voiceDescription(offer, "offer");
+    if (description) sendVoiceSignal(socket, targetId, "offer", { offer: description });
   });
 
-  socket.on("answer", ({ targetId, answer }) => {
-    io.to(targetId).emit("answer", { fromId: socket.id, answer });
+  socket.on("answer", (data) => {
+    const { targetId, answer } = data || {};
+    const description = voiceDescription(answer, "answer");
+    if (description) sendVoiceSignal(socket, targetId, "answer", { answer: description });
   });
 
-  socket.on("iceCandidate", ({ targetId, candidate }) => {
-    io.to(targetId).emit("iceCandidate", { fromId: socket.id, candidate });
+  socket.on("iceCandidate", (data) => {
+    const { targetId, candidate } = data || {};
+    const validated = voiceCandidate(candidate);
+    if (validated) sendVoiceSignal(socket, targetId, "iceCandidate", { candidate: validated });
   });
 
-  // ===== 2D-WELT: Positionen + Proximity-Voice-Signaling =====
-  socket.on("worldJoin", async () => {
-    const username = sessions.get(socket.id);
-    if (!username) return;
-    if (!isWorldAllowed(username)) {
-      return socket.emit("worldError", "Welt ist noch nicht freigeschaltet — Coming Soon! Voice Chat ist verfügbar.");
-    }
-    // World-Präsenz ist unabhängig vom Voice-Modus (Welt-Voice ODER Öffentlich
-    // ODER stumm zusehen) — jeder eingeloggte User erscheint in der Stadt.
-    let avatar = null, color = null, banned = false, xp = 0, bitten = false;
-    const SAFE_SPAWN = { x: 820, y: 610, zone: "city", floor: 0, room: "city" };
-    let spawn = { ...SAFE_SPAWN };
-    try {
-      const doc = await User.findOne({ username }, "avatar color isBanned lastWorldPos xp bitten hunger hungerUpdatedAt").lean();
-      if (doc) {
-        avatar = doc.avatar || null;
-        color = doc.color || null;
-        banned = doc.isBanned === true;
-        xp = doc.xp || 0;
-        bitten = doc.bitten === true;
-        if (!hungerCache.has(username)) {
-          hungerCache.set(username, { v: decayedHunger(doc), at: Date.now() });
-          emitHunger(username);
-        } else {
-          emitHunger(username);
-        }
-        if (banned) return socket.emit("worldError", "Du wurdest gebannt und kannst die Welt nicht betreten.");
-        const p = doc.lastWorldPos;
-        // Nur Positionen innerhalb der aktuellen Welt übernehmen, sonst Safe Spawn.
-        // (Alte Welt-Koordinaten sind nach dem Rebuild ungültig.)
-        if (p && Number.isFinite(p.x) && Number.isFinite(p.y)
-          && p.x >= 0 && p.x <= WORLD_W && p.y >= 0 && p.y <= WORLD_H
-          && p.zone && WORLD_ZONES.includes(p.zone)
-          && WORLD_ROOMS.includes(p.room)) {
-          spawn = {
-            x: p.x,
-            y: p.y,
-            zone: p.zone,
-            floor: Number.isFinite(p.floor) ? p.floor : 0,
-            room: p.room,
-          };
-        }
-      }
-    } catch (err) {
-      console.error("worldJoin Fehler:", err.message);
-    }
-    const prog = progressionPayload(xp, username);
-    worldUsers.set(socket.id, {
-      username,
-      x: spawn.x,
-      y: spawn.y,
-      room: spawn.room,
-      zone: spawn.zone,
-      floor: spawn.floor,
-      seat: null,
-      avatar,
-      color,
-      banned,
-      tempBanned: (tempBans.get(username) || 0) > Date.now(),
-      zombie: bitten,
-      level: prog.level,
-      rankName: prog.rankName,
-      rankColor: prog.rankColor,
-      updatedAt: Date.now(),
-    });
-    socket.emit("worldJoined", { x: spawn.x, y: spawn.y, zone: spawn.zone, floor: spawn.floor, room: spawn.room });
-    socket.emit("cityInfo");
-    socket.emit("blackoutUpdate", { active: blackout.active });
-    socket.emit("zombieUpdate", { zombie: zombie ? { x: zombie.x, y: zombie.y } : null });
-    socket.emit("groundUpdate", { drops: groundPayload() });
-    broadcastWorld();
-  });
-
-  socket.on("worldMove", (data) => {
-    const username = sessions.get(socket.id);
-    if (username && !isWorldAllowed(username)) return;
-    const u = worldUsers.get(socket.id);
-    if (!u) return;
-    const { x, y, room, zone, floor, seat } = data || {};
-    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-    u.x = Math.max(0, Math.min(WORLD_W, x));
-    u.y = Math.max(0, Math.min(WORLD_H, y));
-    if (WORLD_ROOMS.includes(room)) u.room = room;
-    if (zone && WORLD_ZONES.includes(zone)) u.zone = zone;
-    if (Number.isFinite(floor) && floor >= 0 && floor <= 1) u.floor = floor;
-    u.seat = typeof seat === "string" && seat.length < 24 ? seat : null;
-    u.tempBanned = (tempBans.get(u.username) || 0) > Date.now();
-    u.updatedAt = Date.now();
-    broadcastWorldThrottled();
-  });
-
-  socket.on("worldLeave", () => leaveWorld(socket));
-
-  socket.on("worldOffer", ({ targetId, offer }) => {
-    io.to(targetId).emit("worldOffer", { fromId: socket.id, offer });
-  });
-
-  socket.on("worldAnswer", ({ targetId, answer }) => {
-    io.to(targetId).emit("worldAnswer", { fromId: socket.id, answer });
-  });
-
-  socket.on("worldIce", ({ targetId, candidate }) => {
-    io.to(targetId).emit("worldIce", { fromId: socket.id, candidate });
-  });
-
-  socket.on("voiceMuteState", ({ muted }) => {
+  socket.on("voiceMuteState", (data) => {
+    const { muted } = data || {};
     const roomId = socket.data.voiceRoomId;
-    if (!roomId) return;
+    if (!roomId || typeof muted !== "boolean") return;
+    socket.data.voiceMuted = muted;
     socket
       .to(`voice-${roomId}`)
-      .emit("voiceMuteState", { socketId: socket.id, muted: !!muted });
+      .emit("voiceMuteState", { socketId: socket.id, muted });
   });
 
   socket.on("disconnect", () => {
-    const username = sessions.get(socket.id);
-
-    // Voice‑Cleanup
-    leaveVoiceRoom(socket);
-    leaveWorld(socket);
-
-    // Chat‑Sessions wie bisher
-    if (username) {
-      sessions.delete(socket.id);
-      socket.broadcast.emit("userLeft", username);
-      broadcastUserList();
-      // Hunger sichern, wenn der letzte Socket des Users weg ist
-      const stillOnline = [...sessions.values()].includes(username);
-      const c = hungerCache.get(username);
-      if (!stillOnline && c) {
-        User.updateOne({ username }, { $set: { hunger: c.v, hungerUpdatedAt: new Date() } })
-          .catch((err) => console.error("hungerPersist Fehler:", err.message));
-        hungerCache.delete(username);
-      }
-    }
+    const wasMember = sessions.has(socket.id);
+    returnToGuest(socket, false);
+    if (wasMember) broadcastUserList();
   });
+});
+
+app.use((err, _req, res, next) => {
+  if (res.headersSent) return next(err);
+  if ([400, 413, 415].includes(err.status)) {
+    return res.status(err.status).json({ error: "Ungültige Anfrage." });
+  }
+  console.error("HTTP-Anfrage fehlgeschlagen:", err.name);
+  res.status(500).json({ error: "Die Anfrage ist fehlgeschlagen." });
 });
 
 // ===== Serverstart =====
 
 // Port: 1. Kommandozeilen-Argument (node server.js 3001), 2. ENV PORT, 3. Default 3000
-const PORT = Number(process.argv[2]) || Number(process.env.PORT) || 3000;
-server.listen(PORT, "0.0.0.0", () => console.log(`Server läuft auf Port ${PORT}`));
+const PORT = atlasPreview ? 3002 : Number(process.argv[2]) || Number(process.env.PORT) || 3000;
+const HOST = atlasPreview ? "127.0.0.1" : process.env.HOST || (process.env.RENDER === "true" ? "0.0.0.0" : "127.0.0.1");
+server.listen(PORT, HOST, () => console.log(`Server läuft auf Port ${PORT}`));

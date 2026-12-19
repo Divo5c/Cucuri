@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cucuri – Datenschutz</title>
+  <link rel="stylesheet" href="legal.css" />
+</head>
+<body>
+  <main class="legal">
+    <h1>Datenschutzerklärung</h1>
+    <p>Diese Testumgebung ist für synthetische Konten und Testdaten eingerichtet. Die verantwortliche Stelle und ein Kontakt für Datenschutzanfragen werden vor einer Veröffentlichung freigegeben.</p>
+
+    <h2>1. Was wir speichern</h2>
+    <ul>
+      <li><strong>Account:</strong> Benutzername, gehashtes Passwort (bcrypt), Avatar, Namenfarbe, Bio.</li>
+      <li><strong>Login:</strong> Der Browser hält den Sitzungsschlüssel für den Tab oder mit „Dieses Gerät merken“ über den Browser-Neustart hinweg. Der Server speichert einen Prüfabdruck mit Ablaufzeit. Die Sitzung gilt höchstens zwölf Stunden beziehungsweise sieben Tage mit „Dieses Gerät merken“. Ein erfolgreicher Passwort-Login ersetzt die vorherige Sitzung. Im gehosteten Betrieb ist nach einem Serverneustart eine erneute Anmeldung erforderlich.</li>
+      <li><strong>Chat:</strong> Der Verlauf umfasst bis zu 100 Chatnachrichten und Systemmeldungen (unter anderem Name, Text, Zeit und öffentliche Profilangaben). Angemeldete Mitglieder können Profile anderer Mitglieder sehen.</li>
+      <li><strong>Gastvorschau:</strong> Gäste sehen pro aktivem Zeitfenster höchstens einen einheitlichen Platzhalter. Dafür werden keine Konten angelegt. Vorschauwerte entstehen im Arbeitsspeicher und enthalten keine Namen, Inhalte oder einzelnen Sendezeiten.</li>
+      <li><strong>Fortschritt und Abstimmung:</strong> XP, daraus berechnetes Level und Rang, der Zeitpunkt der letzten Chat-XP-Gutschrift sowie die Einstellung zur Levelanzeige. Für die Jugendwort-Abstimmung wird eine Auswahl pro Benutzer-ID und Event gespeichert. Nach der Frist sehen angemeldete Konten die zusammengefassten Ergebnisse.</li>
+      <li><strong>Historische Daten:</strong> In älteren Datenbeständen können frühere Spielstände und Projektbeiträge gespeichert sein. Die aktuelle Anwendung verwendet sie nicht mehr.</li>
+      <li><strong>Missbrauchsschutz:</strong> Temporäre Sperren bei Spam sowie IP-basierte Zähler für öffentliche Verbindungen, Anfragen, Login und Registrierung. Diese Zähler liegen im Arbeitsspeicher.</li>
+      <li><strong>Moderation:</strong> Cucuri speichert persönliche Blockierungen, Sperrzeiten und Gründe sowie Meldungen zu Nachrichten. Meldungen sind für die Administration bestimmt. Andere Mitglieder erhalten keine Angaben zu meldenden Konten. Administrative Aktionen werden mit Zeitpunkt, Ziel, Ergebnis und gegebenenfalls einem Grund für 90 Tage protokolliert.</li>
+    </ul>
+
+    <h2>2. Was wir NICHT speichern</h2>
+    <ul>
+      <li><strong>Voice:</strong> Cucuri zeichnet die Sprache nicht auf. WebRTC versucht eine direkte Verbindung zwischen den Browsern. Andere Teilnehmende im selben Raum können dabei Verbindungsdaten wie IP-Adressen erfahren. Ein STUN-Dienst und je nach Betriebskonfiguration ein TURN-Relay verarbeiten Verbindungsdaten. Bei Nutzung des Relays läuft verschlüsselter Medienverkehr darüber. Der Browser wertet den Audiopegel lokal für die Sprechanzeige aus. XP richten sich nach der Anwesenheit im Raum.</li>
+      <li><strong>Bildschirmfreigabe:</strong> Nach deiner Auswahl im Browser können angemeldete Mitglieder desselben Voice-Raums das gewählte Bild und gegebenenfalls den freigegebenen Systemton über WebRTC empfangen. Dabei gelten dieselben Hinweise zu Verbindungsdaten und Relays wie für Voice. Cucuri speichert und zeichnet weder Bild noch Ton auf. Bei einer Meldung wird der eingegebene Grund zusammen mit dem meldenden Konto, dem Namen des teilenden Kontos und der Zeit für die Moderation gespeichert.</li>
+      <li><strong>Community-Funktionen:</strong> Der Chat speichert Nachrichtenbezüge, Erwähnungen, Bearbeitungszeit und Reaktionen. Benachrichtigungen enthalten Verweise statt Nachrichtenkopien und laufen nach 30 Tagen ab. Kalender speichert Vorschläge, bestätigte Termine und persönliche Erinnerungen. Der Spielzustand und Zeichnungen liegen zeitweise im Arbeitsspeicher. Eine Spielmeldung speichert den angegebenen Grund und bei gemeldeten Antworten den betreffenden Text für die Moderation. Das Soundboard übermittelt nur den gewählten Sound und die Zuordnung zum Voice-Raum. Die Audiodateien werden lokal im Browser abgespielt.</li>
+      <li><strong>Keine E-Mails, kein Tracking, keine Werbung, keine Cookies zu Analysezwecken.</strong> Einstellungen (z. B. Lautstärke) liegen nur in deinem Browser (localStorage).</li>
+      <li><strong>Keine Schriftarten von Google &amp; Co.:</strong> Alle Fonts werden vom eigenen Server geladen.</li>
+    </ul>
+
+    <h2>3. Hosting</h2>
+    <p>Für den vorgesehenen öffentlichen Betrieb nutzt Cucuri Render und MongoDB Atlas. Dabei werden technisch bedingt Verbindungsdaten verarbeitet. Für Voice nutzt die Standardkonfiguration den STUN-Dienst von Google. Der Betreiber kann einen anderen STUN-Dienst und einen TURN-Dienst konfigurieren.</p>
+
+    <h2>4. Minderjährige</h2>
+    <p>Die Testumgebung verwendet ausschließlich synthetische Konten. Teile im Chat und in deinem Profil keine persönlichen Kontaktdaten.</p>
+
+    <h2>5. Deine Rechte</h2>
+    <p>Du hast das Recht auf Auskunft, Berichtigung und Löschung deiner Daten (Art. 15–17 DSGVO). Nutze für Anfragen zur Testumgebung den vereinbarten Kontakt zur Projektleitung. Der Betreiber prüft die Anfrage und berücksichtigt auch getrennt gespeicherte Abstimmungs- und Sicherungsdaten. Außerdem hast du ein Beschwerderecht bei einer Datenschutz-Aufsichtsbehörde.</p>
+
+    <p><a href="/">← Zurück zu Cucuri</a></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,60 @@
+name: Cucuri verification
+
+on:
+  pull_request:
+  push:
+    branches: [main, production, codex/cucuri-2.0-review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    env:
+      CUCURI_TEST_MONGO_URI: mongodb://127.0.0.1:27017
+      CUCURI_TEST_PLAYWRIGHT_PATH: playwright
+      CUCURI_RUN_MIXED_LOAD: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: "22.24.0"
+          cache: npm
+      - run: npm ci
+      - run: node scripts/check-syntax.js
+      - run: node scripts/check-release-secrets.cjs
+      - run: node scripts/check-release-manifest.cjs
+      - run: ./scripts/test-render-release.ps1
+        shell: pwsh
+      - run: npx --no-install playwright install --with-deps chromium
+      - name: Start isolated MongoDB replica set
+        shell: bash
+        run: |
+          docker run --detach --name cucuri-test-db -p 127.0.0.1:27017:27017 mongo:8.0.18@sha256:ea2d3389d685f1cbd41cbad8c9d0fb1a7448ede26263cde4e5e61aa9050d7783 --replSet cucuriCI --bind_ip_all
+          for attempt in {1..60}; do
+            if docker exec cucuri-test-db mongosh --quiet --eval 'db.adminCommand({ping:1}).ok' | grep -qx 1; then break; fi
+            sleep 1
+          done
+          docker exec cucuri-test-db mongosh --quiet --eval 'rs.initiate({_id:"cucuriCI",members:[{_id:0,host:"127.0.0.1:27017"}]})'
+          for attempt in {1..60}; do
+            if docker exec cucuri-test-db mongosh --quiet --eval 'db.hello().isWritablePrimary' | grep -qx true; then exit 0; fi
+            sleep 1
+          done
+          exit 1
+      - name: Run complete integration and browser suite
+        shell: bash
+        run: |
+          set -o pipefail
+          node --test --test-concurrency=1 --test-reporter=tap 'test/*.test.js' | tee test-results.tap
+          grep -Eq '^# skipped 0$' test-results.tap
+          grep -Eq '^# cancelled 0$' test-results.tap
+          awk '/^# tests / { count = $3 } END { exit !(count >= 75) }' test-results.tap
+      - run: npm audit --audit-level=low
+      - name: Stop test database
+        if: always()
+        run: docker rm -f cucuri-test-db || true

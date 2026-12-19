@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: cucuri-20-staging
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: codex/cucuri-2.0-review
+    autoDeployTrigger: "off"
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: 22.24.0
+      - key: CUCURI_HOST_PROFILE
+        value: staging
+      - key: MONGO_URI
+        sync: false
+      - key: CUCURI_ATLAS_HOST
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+      - key: CUCURI_ADMIN_USER_ID
+        sync: false
+      - key: CUCURI_STAGING_GATE_PASSWORD
+        sync: false
