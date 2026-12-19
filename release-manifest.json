@@ -6,7 +6,7 @@
   "files": [
     {
       "path": ".github/workflows/verify.yml",
-      "sha256": "8f9d7d942769b7f054c8ddb9b0e32887c788815564d6979c718c032abe5a65ae"
+      "sha256": "8f1f85225a7d99994a5667195056d9dc8193f519d20e570f57e89e820cf6c216"
     },
     {
       "path": ".gitignore",
@@ -226,7 +226,7 @@
     },
     {
       "path": "lib/staging-gate.js",
-      "sha256": "ff13036c6ae8b555ddf58cdf5f0d3f90af61059a9009764b8785160a70866cdb"
+      "sha256": "f6db33b6375f23242e66fc79902bf14c831615161e3c485452823495e91f4b6b"
     },
     {
       "path": "package-lock.json",
@@ -614,7 +614,7 @@
     },
     {
       "path": "test/staging-gate.test.js",
-      "sha256": "0b04b5da0c0658cd48708eb8e45d42b016e847a1d0fadca6184aa3bdad22fec9"
+      "sha256": "cb59cd413ec34cd71a4a261569b39f130b21ec3ba9f44c7c7586c0834f16cf59"
     }
   ]
 }

@@ -80,7 +80,7 @@ jobs:
           node --test --test-concurrency=1 --test-reporter=tap 'test/*.test.js' | tee test-results.tap
           grep -Eq '^# skipped 0$' test-results.tap
           grep -Eq '^# cancelled 0$' test-results.tap
-          awk '/^# tests / { count = $3 } END { exit !(count >= 75) }' test-results.tap
+          awk '/^# tests / { count = $3 } END { exit !(count >= 76) }' test-results.tap
       - run: npm audit --audit-level=low
       - name: Stop test database
         if: always()

@@ -40,9 +40,12 @@ test("9B.3 Staging-Gate sperrt Seiten, API und Socket.IO vor Freigabe", async (t
   assert.equal((await fetch(origin + "/api/access")).status, 401);
   assert.equal((await fetch(engine, { headers: { Origin: allowed } })).status, 403);
   const unlock = (site, value) => fetch(origin + "/__staging_access", {
-    method: "POST", redirect: "manual", headers: { Origin: site }, body: new URLSearchParams({ access: value }),
+    method: "POST", redirect: "manual", headers: site === undefined ? {} : { Origin: site },
+    body: new URLSearchParams({ access: value }),
   });
   assert.equal((await unlock("https://elsewhere.invalid", password)).status, 403);
+  assert.equal((await unlock(undefined, password)).status, 403);
+  assert.equal((await unlock("null", password)).status, 403);
   assert.equal((await unlock(allowed, "wrong")).status, 403);
   const response = await unlock(allowed, password);
   assert.equal(response.status, 303);
@@ -61,4 +64,53 @@ test("9B.3 Staging-Gate sperrt Seiten, API und Socket.IO vor Freigabe", async (t
   await once(socket, "open");
   socket.close();
   await once(socket, "close");
+});
+
+test("Staging-Anmeldung sendet im nativen Browserformular die eigene Origin", {
+  skip: !process.env.CUCURI_TEST_PLAYWRIGHT_PATH && "Playwright konfigurieren",
+  timeout: 30000,
+}, async (t) => {
+  const { chromium } = require(process.env.CUCURI_TEST_PLAYWRIGHT_PATH);
+  const password = randomBytes(24).toString("base64url");
+  const app = express();
+  const server = createServer(app);
+  const gate = createStagingGate(password, { originAllowed: ({ headers }) => headers.origin === origin, admit: () => true });
+  app.use((_req, res, next) => {
+    res.set("Referrer-Policy", "no-referrer");
+    next();
+  });
+  app.use(gate.middleware);
+  app.get("/", (_req, res) => res.send("Geschützter Inhalt"));
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const postUrl = origin + "/__staging_access";
+  const browser = await chromium.launch({ executablePath: process.env.CUCURI_TEST_BROWSER_EXECUTABLE });
+  try {
+    const page = await browser.newPage();
+    const initial = await page.goto(origin);
+    assert.equal(initial.status(), 401);
+    const submit = async (value) => {
+      await page.getByLabel("Staging-Zugang").fill(value);
+      const result = page.waitForResponse((response) => response.url() === postUrl && response.request().method() === "POST");
+      await page.getByRole("button", { name: "Weiter" }).click();
+      const response = await result;
+      assert.equal(await response.request().headerValue("origin"), origin);
+      return response;
+    };
+
+    const denied = await submit("falsches-testpasswort");
+    assert.equal(denied.status(), 403);
+    assert.equal(await denied.headerValue("set-cookie"), null);
+    assert.equal(await denied.headerValue("referrer-policy"), "same-origin");
+    assert.equal(await initial.headerValue("referrer-policy"), "same-origin");
+
+    const privatePage = page.waitForResponse((response) => response.url() === origin + "/" && response.status() === 200);
+    const login = await submit(password);
+    assert.equal(login.status(), 303);
+    assert.match(await login.headerValue("set-cookie"), /HttpOnly; Secure; SameSite=Strict/);
+    assert.equal(await (await privatePage).headerValue("referrer-policy"), "no-referrer");
+    await page.getByText("Geschützter Inhalt").waitFor();
+  } finally { await browser.close(); }
 });
