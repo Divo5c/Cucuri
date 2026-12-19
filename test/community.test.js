@@ -25,6 +25,22 @@ const loopbackMediaFlags = [
   "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream",
   "--allow-loopback-in-peer-connection", "--disable-features=WebRtcHideLocalIpsWithMdns",
 ];
+const testRelaySecret = process.env.CUCURI_CI_TURN_SECRET || "";
+
+async function mediaDiagnostics(page) {
+  return page.evaluate(async () => Promise.all((window.screenTestPeers || window.testPeers || []).map(async (peer) => {
+    const stats = [...(await peer.getStats()).values()];
+    return {
+      state: peer.connectionState,
+      ice: peer.iceConnectionState,
+      candidates: stats.filter((entry) => ["local-candidate", "remote-candidate"].includes(entry.type))
+        .map(({ type, candidateType }) => [type, candidateType]),
+      pairs: stats.filter(({ type }) => type === "candidate-pair").map(({ state, nominated }) => [state, nominated]),
+      streams: stats.filter(({ type }) => ["inbound-rtp", "outbound-rtp"].includes(type))
+        .map(({ type, kind, packetsReceived, packetsSent }) => ({ type, kind, packetsReceived, packetsSent })),
+    };
+  })));
+}
 
 function makeSoundboardFixture(t) {
   const directory = mkdtempSync(path.join(tmpdir(), "cucuri-soundboard-test-"));
@@ -2511,7 +2527,7 @@ test("Chat-Datumstrennung und Bildschirmfreigabe in Chromium", {
   const [sharer, desktop, mobile] = pages;
   for (const page of pages) {
     page.setDefaultTimeout(7500);
-    await page.addInitScript(() => {
+    await page.addInitScript((relay) => {
       const Peer = window.RTCPeerConnection;
       window.screenTestPeers = [];
       window.soundboardAudio = [];
@@ -2522,9 +2538,12 @@ test("Chat-Datumstrennung und Bildschirmfreigabe in Chromium", {
         return audio;
       };
       window.RTCPeerConnection = class extends Peer {
-        constructor(...args) { super(...args); window.screenTestPeers.push(this); }
+        constructor(config) {
+          super(relay ? { ...config, iceTransportPolicy: "relay" } : config);
+          window.screenTestPeers.push(this);
+        }
       };
-    });
+    }, Boolean(testRelaySecret));
   }
   await sharer.addInitScript(() => {
     window.captureCalls = 0;
@@ -2628,7 +2647,12 @@ test("Chat-Datumstrennung und Bildschirmfreigabe in Chromium", {
   const mobilePanel = await voice(mobile);
   await mobilePanel.getByRole("button", { name: "Übertragung öffnen" }).click();
   for (const page of [desktop, mobile]) {
-    await page.waitForFunction(() => document.querySelector("#screenSharePlayer video").videoWidth > 0);
+    try {
+      await page.waitForFunction(() => document.querySelector("#screenSharePlayer video").videoWidth > 0, null, { timeout: 12000 });
+    } catch (error) {
+      t.diagnostic(JSON.stringify({ sharer: await mediaDiagnostics(sharer), viewer: await mediaDiagnostics(page) }));
+      throw error;
+    }
     const panel = page.locator("#screenSharePlayer");
     await panel.getByRole("button", { name: "Systemaudio einschalten" }).waitFor();
     assert.ok(await panel.locator("video").evaluate((element) => element.muted));
@@ -2958,7 +2982,9 @@ async function startServer(t, uri, { controlledClock = false, pollTime = null, g
       ...process.env, MONGO_URI: uri, RENDER: "", CUCURI_ADMIN_USER_ID: String(adminOverride), DEBUG: "",
       CUCURI_LOCAL_OPEN_REGISTRATION: String(openRegistration),
       CUCURI_EXPIRE_SESSIONS_ON_RESTART: String(sessionResetOnRestart),
-      CUCURI_STUN_URL: "stun:127.0.0.1:9", CUCURI_TURN_URLS: "", CUCURI_TURN_SECRET: "",
+      CUCURI_STUN_URL: "stun:127.0.0.1:9",
+      CUCURI_TURN_URLS: testRelaySecret ? "turn:127.0.0.1:3478?transport=tcp" : "",
+      CUCURI_TURN_SECRET: testRelaySecret,
     },
     stdio: ["ignore", "pipe", "pipe", ...(withIpc ? ["ipc"] : [])],
     windowsHide: true,
@@ -3755,18 +3781,21 @@ test("Login, Gastansicht und Voice auf Desktop, Tablet und Mobil", {
     });
   }
 
-  await t.test("WebRTC-Audio zwischen zwei Browsern und Aufräumen nach Trennung", async () => {
+  await t.test("WebRTC-Audio zwischen zwei Browsern und Aufräumen nach Trennung", async (mediaTest) => {
     const speaker = await browser.newPage();
     const listener = await browser.newPage();
     try {
       for (const [page, username] of [[speaker, "BrowserDesktop"], [listener, "BrowserTablet"]]) {
-        await page.addInitScript(() => {
+        await page.addInitScript((relay) => {
           window.testPeers = [];
           const OriginalPeer = window.RTCPeerConnection;
           window.RTCPeerConnection = class extends OriginalPeer {
-            constructor(config) { super(config); window.testPeers.push(this); }
+            constructor(config) {
+              super(relay ? { ...config, iceTransportPolicy: "relay" } : config);
+              window.testPeers.push(this);
+            }
           };
-        });
+        }, Boolean(testRelaySecret));
         await page.goto(server.origin);
         await page.locator("#loginUsername").fill(username);
         await page.locator("#loginPassword").fill(password);
@@ -3780,16 +3809,20 @@ test("Login, Gastansicht und Voice auf Desktop, Tablet und Mobil", {
       await speaker.getByRole("button", { name: "Im Voice verbunden", exact: true }).waitFor();
       await listener.locator("#voiceJoinBtn").click();
       await listener.locator("audio[data-voice-peer]").waitFor({ state: "attached" });
-      assert.equal(await listener.evaluate(async () => {
+      const receivedAudio = await listener.evaluate(async () => {
         const peer = window.testPeers[0];
-        for (let attempt = 0; attempt < 50; attempt++) {
+        for (let attempt = 0; attempt < 100; attempt++) {
           const stats = await peer.getStats();
           if ([...stats.values()].some((stat) => stat.type === "inbound-rtp" &&
             stat.kind === "audio" && stat.packetsReceived > 0)) return true;
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         return false;
-      }), true);
+      });
+      if (!receivedAudio) mediaTest.diagnostic(JSON.stringify({
+        speaker: await mediaDiagnostics(speaker), listener: await mediaDiagnostics(listener),
+      }));
+      assert.equal(receivedAudio, true);
       assert.equal(await listener.evaluate(() => window.testPeers[0].getSenders().every((sender) => !sender.track)), true);
       await speaker.close();
       await listener.waitForFunction(() =>

@@ -46,6 +46,31 @@ jobs:
             sleep 1
           done
           exit 1
+      - name: Start a runner-local TURN relay for browser media
+        shell: bash
+        run: |
+          sudo systemctl mask coturn.service
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends coturn
+          relay_secret="$(openssl rand -hex 32)"
+          echo "::add-mask::$relay_secret"
+          relay_args=(
+            -n --no-cli --no-tls --no-dtls --no-multicast-peers --allow-loopback-peers
+            --listening-ip=127.0.0.1 --relay-ip=127.0.0.1 --listening-port=3478
+            --denied-peer-ip=0.0.0.0-255.255.255.255 --allowed-peer-ip=127.0.0.1
+            --realm=cucuri.test --use-auth-secret --static-auth-secret="$relay_secret"
+            --pidfile="$RUNNER_TEMP/cucuri-turn.pid" --min-port=49160 --max-port=49200
+          )
+          turnserver "${relay_args[@]}" > "$RUNNER_TEMP/cucuri-turn.log" 2>&1 &
+          echo "CUCURI_CI_TURN_PID=$!" >> "$GITHUB_ENV"
+          for attempt in {1..20}; do
+            if timeout 1 bash -c 'exec 3<>/dev/tcp/127.0.0.1/3478' 2>/dev/null; then
+              echo "CUCURI_CI_TURN_SECRET=$relay_secret" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          exit 1
       - name: Check Chromium scroll geometry and loopback media
         run: node --test --test-concurrency=1 --test-name-pattern='8E.2 Browsersuche|Chat-Datumstrennung und Bildschirmfreigabe in Chromium|Login, Gastansicht und Voice auf Desktop' test/community.test.js
       - name: Run complete integration and browser suite
@@ -60,3 +85,10 @@ jobs:
       - name: Stop test database
         if: always()
         run: docker rm -f cucuri-test-db || true
+      - name: Stop runner-local TURN relay
+        if: always()
+        shell: bash
+        run: |
+          if [[ "${CUCURI_CI_TURN_PID:-}" =~ ^[0-9]+$ ]]; then
+            kill "$CUCURI_CI_TURN_PID" 2>/dev/null || true
+          fi

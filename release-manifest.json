@@ -6,7 +6,7 @@
   "files": [
     {
       "path": ".github/workflows/verify.yml",
-      "sha256": "b709f625e29ef5992798d087b2642f84ded09cc0e50ea4007f7a84351aa75fcf"
+      "sha256": "8f9d7d942769b7f054c8ddb9b0e32887c788815564d6979c718c032abe5a65ae"
     },
     {
       "path": ".gitignore",
@@ -586,7 +586,7 @@
     },
     {
       "path": "test/community.test.js",
-      "sha256": "0f6be9d16bbaacdd2f6b8d9117bfa42737778af6598cb80e305d5aa744687af9"
+      "sha256": "b32d633a041ba5795af423d0b65fac19f1dd7ab203f155e8af868b36662fcce4"
     },
     {
       "path": "test/fixtures/school-calendar.synthetic.json",
