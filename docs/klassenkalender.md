@@ -25,3 +25,7 @@ Vorschau und Bestätigung gehören zur verifizierten Admin-ID. Eine Vorschau ist
 Importierte Termine speichern Quelle, ersten Importzeitpunkt, Batch-ID und normalisierte Quellschlüssel. Titel, Datum und bekannte Uhrzeiten bilden den Schlüssel. Die Datenbank erzwingt eindeutige Quellschlüssel. Alte Quellvarianten bleiben zugeordnet, damit eine frühere Eingabe keine Duplikate erzeugt. Eine fehlende Zeile in einer späteren Liste löscht keinen Termin. **class_calendar_imports** enthält den Verlauf mit Admin und Ergebniszahlen. Der vollständige eingefügte Text wird nicht dauerhaft abgelegt.
 
 Der eigentliche Kalender und die Vorschau wurden in Chromium auf Desktop- und emulierten Mobilgrößen geprüft. Die produktive Übernahme der JSON-Datei unterliegt der bestehenden Projektfreigabe.
+
+## Späterer Produktionsimport
+
+Die acht ausgewählten Originaltermine verbleiben in der lokal ignorierten Quelldatei `docs/schultermine-8c-dezember-2026.v1.json`. Erst nach Produktions- und Datenfreigabe im Produktions-Admin die Datei im Schultermin-Import öffnen. In der Vorschau alle acht Zeilen sowie Warnungen, das Ferienende und die Klassenzuordnung prüfen. Je Zeile Neu, Duplikat oder Aktualisierung kontrollieren und nur genehmigte Zeilen bestätigen. Anschließend den Importverlauf sowie Monat, Woche und Agenda prüfen. Für Staging ausschließlich synthetische Termine verwenden.

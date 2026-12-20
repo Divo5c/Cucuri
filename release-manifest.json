@@ -6,7 +6,7 @@
   "files": [
     {
       "path": ".github/workflows/verify.yml",
-      "sha256": "8f1f85225a7d99994a5667195056d9dc8193f519d20e570f57e89e820cf6c216"
+      "sha256": "7b676751948bdeba70f27a9d8845b5c7dab344839e3580125d8e72a4f08f79c9"
     },
     {
       "path": ".gitignore",
@@ -70,7 +70,7 @@
     },
     {
       "path": "docs/klassenkalender.md",
-      "sha256": "c134adceef2c0e966f081ee5be03706f813d3534b4ed85711673dd9f0c74503a"
+      "sha256": "305ff60af0a248b4dddec4bb8fd97a36f64c12ab432be12268a8c014d9b7f816"
     },
     {
       "path": "docs/local-release-hardening.md",
@@ -454,7 +454,7 @@
     },
     {
       "path": "public/games.css",
-      "sha256": "44339c91d9fc22f3f4a25d90c17095a00387c160d3fde7c91135c7ede81655ed"
+      "sha256": "956a0d3cb302bc3d83f5e3ce1fc38eebadf45423a5fa868357c0f7efbc51ea6e"
     },
     {
       "path": "public/impressum.html",
@@ -462,7 +462,7 @@
     },
     {
       "path": "public/index.html",
-      "sha256": "66c02878a8515ecef6012db6c512250f98116d2b694b35e249275f9ef876f76c"
+      "sha256": "dcc84cbcd700d159a8882383aaeba188d542a1899b3bd9324f2aad7ca3ec54b9"
     },
     {
       "path": "public/legal.css",
@@ -586,7 +586,7 @@
     },
     {
       "path": "test/community.test.js",
-      "sha256": "b32d633a041ba5795af423d0b65fac19f1dd7ab203f155e8af868b36662fcce4"
+      "sha256": "126d6f45f71cf47bd884f28681b1b8425143c13e32574bfa429b9ec9c8ee9883"
     },
     {
       "path": "test/fixtures/school-calendar.synthetic.json",

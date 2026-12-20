@@ -1,6 +1,22 @@
-#communityGames { display: inline-flex; align-items: center; gap: .34rem; white-space: nowrap; }
-#communityGames svg { width: 1.03rem; height: 1.03rem; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
-#communityGames[aria-current="page"] { color: var(--accent); background: rgba(var(--accent-rgb), .1); border-color: rgba(var(--accent-rgb), .45); }
+#communityGames {
+  display: inline-flex; align-items: center; gap: .34rem; white-space: nowrap;
+  margin-inline-start: .2rem; color: var(--accent); font-weight: 700;
+  border-color: rgba(var(--accent-rgb), .45);
+  background: linear-gradient(155deg, rgba(var(--accent-rgb), .13), rgba(var(--accent-rgb), .035));
+  box-shadow: inset 0 1px 0 rgba(var(--accent-rgb), .08), 0 0 13px rgba(var(--accent-rgb), .12);
+  transition: transform .16s ease, box-shadow .18s ease, border-color .18s ease;
+}
+#communityGames svg { width: 1.15rem; height: 1.15rem; stroke-width: 1.65; }
+#communityGames:is(:hover, :focus-visible, [aria-current="page"]) {
+  border-color: rgba(var(--accent-rgb), .75);
+  box-shadow: inset 0 1px 0 rgba(var(--accent-rgb), .14), 0 0 16px rgba(var(--accent-rgb), .25);
+}
+#communityGames[aria-current="page"] { background: rgba(var(--accent-rgb), .16); }
+#communityGames:active { transform: scale(.96); }
+@media (prefers-reduced-motion: reduce) {
+  #communityGames { transition: none; }
+  #communityGames:is(:hover, :active) { transform: none; }
+}
 #communityGames[hidden], #gamesPanel[hidden], .games-page [hidden] { display: none; }
 body.games-active { height: auto; overflow: auto; justify-content: flex-start; }
 .games-active .chat-header { position: sticky; inset: 0 0 auto; align-self: stretch; flex: none; }

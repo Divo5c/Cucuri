@@ -117,6 +117,61 @@ async function communityFixture(t, names, options) {
   return { uri, origin, connect, db, peers, started };
 }
 
+test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda", {
+  skip: (!testMongo || !process.env.CUCURI_TEST_PLAYWRIGHT_PATH) && "MongoDB und Playwright konfigurieren",
+  timeout: 35000,
+}, async (t) => {
+  const { chromium } = require(process.env.CUCURI_TEST_PLAYWRIGHT_PATH);
+  const { berlinDay, shiftDay } = require("../lib/berlin-calendar");
+  const { origin, peers: [admin] } = await communityFixture(t, ["Divo"]);
+  const today = berlinDay.format(new Date());
+  const examples = [
+    { title: "[Demo] Lernrunde", day: today, allDay: true, category: "event" },
+    { title: "[Demo] Gruppenprojekt", day: today, end: shiftDay(today, 2), allDay: true, category: "organization" },
+    { title: "[Demo] Schreibwerkstatt", day: today, time: "15:30", endTime: "16:15", category: "event" },
+  ];
+  for (const example of examples) {
+    assert.ok((await acknowledge(admin.socket, "calendarAdminAction", { action: "publish", confirm: true, ...example })).ok);
+  }
+  const browser = await chromium.launch({ executablePath: process.env.CUCURI_TEST_BROWSER_EXECUTABLE });
+  t.after(() => browser.close());
+  const visuals = process.env.CUCURI_9B5_VISUALS;
+  for (const width of [1440, 390, 320]) {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, isMobile: width <= 390,
+      hasTouch: width <= 390, reducedMotion: "reduce" });
+    const save = async (label) => {
+      if (!visuals) return;
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: path.join(visuals, width + "-" + label + ".png"), animations: "disabled" });
+    };
+    try {
+      await page.goto(origin);
+      await page.locator("#loginUsername").fill("Divo");
+      await page.locator("#loginPassword").fill(password);
+      await page.locator("#loginBtn").click();
+      const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
+      const games = nav.getByRole("link", { name: process.env.CUCURI_BROWSER_BASELINE ? "Spiele" : "Games", exact: true });
+      await games.waitFor();
+      assert.equal(await page.locator('header a[href="/games"]').count(), 1);
+      assert.ok(await nav.locator("a").evaluateAll((links) => {
+        const bounds = links.map((link) => link.getBoundingClientRect());
+        return bounds.every((rect, i) => rect.left >= 0 && rect.right <= innerWidth &&
+          (i === 0 || bounds[i - 1].right <= rect.left));
+      }));
+      await save("navigation");
+      await games.click();
+      await page.getByRole("heading", { name: "Games Hub", exact: true }).waitFor();
+      await nav.getByRole("link", { name: "Kalender", exact: true }).click();
+      const calendar = page.locator("#calendarPanel");
+      for (const view of ["Monat", "Woche", "Agenda"]) {
+        await calendar.getByRole("button", { name: view, exact: true }).click();
+        await calendar.locator(".calendar-content").getByRole("button", { name: /\[Demo\] Lernrunde/ }).waitFor();
+        await save(view.toLowerCase());
+      }
+    } finally { await page.context().close(); }
+  }
+});
+
 test("9B.3 Fresh Start, Freigabe und einmaliger 8c-Start über sieben Tage", { skip: !testMongo }, async (t) => {
   const uri = isolatedTestUri();
   const client = await new MongoClient(uri).connect();
