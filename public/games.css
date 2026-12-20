@@ -25,7 +25,7 @@
 #communityGames[hidden], #gamesPanel[hidden], .games-page [hidden] { display: none; }
 body.games-active { height: auto; overflow: auto; justify-content: flex-start; }
 .games-active .chat-header { position: sticky; inset: 0 0 auto; align-self: stretch; flex: none; }
-.games-active #chatContainer, .games-active #gamesMenu, .games-active #voiceMobileToggle { display: none; }
+.games-active #chatContainer, .games-active #voiceMobileToggle { display: none; }
 .games-active .voice-menu { display: flex; }
 #gamesPanel.games-page {
   width: min(1510px, calc(100% - 4.5rem)); padding: 1.05rem 0 .45rem; margin: 0 auto;

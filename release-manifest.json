@@ -326,7 +326,7 @@
     },
     {
       "path": "public/calendar.css",
-      "sha256": "d3219bbec247b0cfd8904a293f0f42655112a8abb28b80264fbe3a62fa68763f"
+      "sha256": "b0ff8c43fbaf4ba4b1f04282c648660d940c892c6acf59e66c8f2fe3a5b23a7a"
     },
     {
       "path": "public/class-calendar.js",
@@ -454,7 +454,7 @@
     },
     {
       "path": "public/games.css",
-      "sha256": "5740b0c0f45131abb32d082e9656574c12aeab4f46eaf7fa4ace4082c891ef08"
+      "sha256": "4175b6f2f1d682b88dc75277958ad45dbd4feddeb799168e0d0c6b0fef09d903"
     },
     {
       "path": "public/impressum.html",
@@ -462,7 +462,7 @@
     },
     {
       "path": "public/index.html",
-      "sha256": "dcc84cbcd700d159a8882383aaeba188d542a1899b3bd9324f2aad7ca3ec54b9"
+      "sha256": "35b08f02da2e3534e775f5000b908ce1e9cc4b5e180cfd95be536288100ed7a8"
     },
     {
       "path": "public/legal.css",
@@ -482,7 +482,7 @@
     },
     {
       "path": "public/script.js",
-      "sha256": "dd72157f4eeb89c3beae6774c4fa2b9d9412c43f59bb9f1933ce54336e0408ba"
+      "sha256": "446084db7c57dae8cdc605c4f1adb11199f3260f6d1794f564e59b307f242ded"
     },
     {
       "path": "public/session.js",
@@ -502,7 +502,7 @@
     },
     {
       "path": "public/style.css",
-      "sha256": "322532741a655689d530e713344519ef877afc8f1fe6089ac2238bfe7b36dc38"
+      "sha256": "145809283db26d208bb2887549ce2cdb7a167b1979d00ba66ed752d2e047ca9b"
     },
     {
       "path": "render.staging.yaml",
@@ -586,7 +586,7 @@
     },
     {
       "path": "test/community.test.js",
-      "sha256": "c4f2bf59b3a6074502345b45089ecf1087e975015565d94320a069d3bffda7d5"
+      "sha256": "a4cbf5ac6c5339869ad9a255d2aa6a76360c4b1bdb9d4676031f6218de010260"
     },
     {
       "path": "test/fixtures/school-calendar.synthetic.json",

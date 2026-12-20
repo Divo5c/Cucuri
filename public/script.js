@@ -569,11 +569,15 @@ document.addEventListener("DOMContentLoaded", () => {
   const gamesMenu = $("gamesMenu"), toggleGamesBtn = $("toggleGamesBtn");
   function showGameLinks(open, focus = false) {
     gamesMenu.hidden = !open;
+    gamesMenu.inert = !open;
     toggleGamesBtn.setAttribute("aria-expanded", String(open));
     if (open) [...gamesMenu.querySelectorAll("a")].find((item) => item.getClientRects().length)?.focus();
     else if (focus) toggleGamesBtn.focus();
   }
   toggleGamesBtn.addEventListener("click", () => { showGameLinks(gamesMenu.hidden); playSound("ui/click"); });
+  gamesMenu.addEventListener("click", (event) => {
+    if (event.target.closest("a")) showGameLinks(false, true);
+  });
   document.addEventListener("pointerdown", (event) => {
     if (!gamesMenu.hidden && !gamesMenu.contains(event.target) && !toggleGamesBtn.contains(event.target)) showGameLinks(false);
   });

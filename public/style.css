@@ -516,50 +516,6 @@ a.admin-btn { text-decoration: none; }
   #authModal .error:empty { min-height: 0; margin-top: 0; }
 }
 
-/* ===== Games-Menü ===== */
-.games-menu {
-  position: fixed;
-  left: 0; top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  align-items: center;
-  z-index: var(--layer-side);
-  transition: transform var(--motion-panel) ease-in-out;
-}
-
-.games-list {
-  background: var(--card);
-  border: 1px solid var(--card-border);
-  border-left: none;
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  padding: 15px;
-  border-radius: 0 16px 16px 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  box-shadow: var(--shadow-lg);
-}
-.game-btn {
-  padding: 10px 15px;
-  text-decoration: none;
-  color: #fff;
-  font-weight: 600;
-  font-size: 14px;
-  border-radius: var(--radius-pill);
-  text-align: center;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: rgba(255, 255, 255, 0.07);
-  transition: transform 0.15s ease, background 0.15s ease;
-}
-.game-btn:hover { transform: translateY(-1px); background: rgba(255, 255, 255, 0.13); }
-/* alte Farbklassen bleiben als dezente Tönung erhalten (Funktion/Erkennbarkeit gleich) */
-.meme, .skribbl, .agario, .guessr, .meinspiel {
-  background: rgba(255, 255, 255, 0.07);
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #fff;
-}
-
 /* Nachrichten-Details */
 .msg-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
 .msg-username { font-weight: 700; color: #fff; font-size: 0.88rem; }
@@ -764,8 +720,6 @@ a.admin-btn { text-decoration: none; }
   .input-area { padding: 10px; }
   #messageInput { font-size: 16px; }
   #sendBtn { padding: 0 16px; font-size: 14px; }
-  .games-list { padding: 10px; gap: 8px; }
-  .game-btn { font-size: 12px; padding: 8px 10px; }
   .admin-btn { padding: 8px 14px; font-size: 0.8rem; }
 }
 
@@ -787,7 +741,7 @@ a.admin-btn { text-decoration: none; }
 .modal.active .modal-content { animation: pop-in 0.25s ease both; }
 
 /* Buttons: Druck-Feedback + Glanz */
-.admin-btn:active, .game-btn:active, .voice-action:active { transform: scale(0.96); }
+.admin-btn:active, .voice-action:active { transform: scale(0.96); }
 #sendBtn, .modal-content button, .voice-action--primary {
   position: relative;
   overflow: hidden;
@@ -876,14 +830,66 @@ a.admin-btn { text-decoration: none; }
 }
 .chat-header .header-utility { padding-inline: var(--space-2); }
 #voiceMobileToggle { display: none; }
-.games-active #toggleGamesBtn, .calendar-active #toggleGamesBtn { display: none; }
-.games-menu {
-  left: auto; right: var(--space-4); top: calc(var(--header-bottom, 64px) + var(--space-2)); transform: none;
-  z-index: var(--layer-inbox); max-height: calc(100dvh - var(--header-bottom, 64px) - 16px); overflow-y: auto;
-  border-radius: var(--radius-md);
+/* Spielelinks in der Hauptnavigation */
+.game-links { position: relative; }
+#toggleGamesBtn {
+  color: var(--accent); white-space: nowrap;
+  border-color: rgba(var(--accent-rgb), .35);
 }
-.games-menu[hidden] { display: none; }
-.games-list { border-left: 1px solid var(--border-subtle); border-radius: var(--radius-md); }
+#toggleGamesBtn:is(:hover, [aria-expanded="true"]) {
+  background: rgba(var(--accent-rgb), .1);
+  border-color: rgba(var(--accent-rgb), .6);
+}
+#toggleGamesBtn .game-links-caret { width: .68rem; height: .68rem; transition: transform .18s ease; }
+#toggleGamesBtn[aria-expanded="true"] .game-links-caret { transform: rotate(180deg); }
+.games-menu {
+  position: absolute; inset-block-start: calc(100% + .45rem); inset-inline-end: 0;
+  z-index: 1; width: min(17rem, calc(100vw - 24px));
+  max-height: min(24rem, 55dvh); overflow: auto; overscroll-behavior: contain;
+  display: grid; gap: .22rem; padding: .55rem;
+  background: rgba(var(--bg0-rgb), .95);
+  border: 1px solid rgba(var(--accent-rgb), .24); border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg); backdrop-filter: blur(18px);
+  opacity: 1; transform: translateY(0);
+  transition: opacity .17s ease, transform .17s ease, display .17s allow-discrete;
+}
+.games-menu[hidden] { display: none; opacity: 0; transform: translateY(-.3rem); }
+@starting-style {
+  .games-menu { opacity: 0; transform: translateY(-.3rem); }
+}
+.games-menu[hidden] { pointer-events: none; }
+.primary-navigation .games-menu a {
+  display: grid; grid-template-columns: 1.15rem minmax(0, 1fr) auto; gap: .65rem;
+  align-items: center; justify-content: start; min-height: 44px; padding: .45rem .65rem;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+  color: var(--ink); text-decoration: none; font-size: .88rem; font-weight: 650;
+  transition: background .15s ease, border-color .15s ease;
+}
+.primary-navigation .games-menu a:is(:hover, :focus-visible) {
+  background: rgba(var(--accent-rgb), .09); border-color: rgba(var(--accent-rgb), .25);
+}
+.primary-navigation .games-menu a svg { width: 1.08rem; height: 1.08rem; color: var(--accent); }
+.primary-navigation .games-menu .game-link-outbound { width: .85rem; height: .85rem; color: var(--muted); }
+.primary-navigation .games-menu .game-link-original {
+  margin-block-start: .25rem; border-top-color: var(--border-subtle); color: var(--accent);
+}
+.is-guest .games-menu .game-link-original { margin: 0; border-top-color: transparent; }
+@media (max-width: 500px) {
+  .chat-header .primary-navigation { grid-column: 1 / -1; grid-row: 2; justify-content: end; gap: .2rem; }
+  .chat-header .chat-header-actions { grid-row: 3; }
+  .chat-header .primary-navigation .admin-btn { padding-inline: .33rem; }
+  #toggleGamesBtn > svg:first-child { width: .9rem; height: .9rem; }
+  .is-guest .chat-header .primary-navigation { grid-column: 2; grid-row: 1; }
+  .is-guest .chat-header .chat-header-actions { grid-row: 2; }
+}
+@media (max-width: 360px) {
+  .chat-header .primary-navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+  .is-guest .chat-header .primary-navigation { grid-template-columns: auto; }
+  #toggleGamesBtn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .games-menu, .primary-navigation .games-menu a, #toggleGamesBtn .game-links-caret { transition: none; }
+}
 .voice-menu.closed .voice-panel-side { visibility: hidden; }
 .modal-content button.close {
   position: absolute; inset: .6rem .65rem auto auto; width: 2.45rem; height: 2.45rem; min-height: 0; margin: 0; padding: 0;

@@ -15,10 +15,39 @@
   <body class="auth-required">
     <header class="chat-header">
       <h1 class="chat-title">Cucuri</h1>
-      <nav class="primary-navigation member-only" aria-label="Hauptnavigation">
-        <a id="communityChatHome" class="admin-btn" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4zm4 5h8m-8 3h6"/></svg>Chat</a>
-        <a id="communityCalendar" class="admin-btn" href="/kalender" data-community-feature="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="15" rx="2"/><path d="M3 11h18M8 3v5m8-5v5"/></svg>Kalender</a>
-        <a id="communityGames" class="admin-btn" href="/games" data-community-feature="games"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h8a4 4 0 0 1 3.8 2.8l1.8 5.5a2.3 2.3 0 0 1-3.6 2.6l-2.6-2H8.6l-2.6 2a2.3 2.3 0 0 1-3.6-2.6l1.8-5.5A4 4 0 0 1 8 7Zm0 2.5v4m-2-2h4"/><circle cx="15.5" cy="10.5" r=".65"/><circle cx="18" cy="12.5" r=".65"/></svg>Games</a>
+      <nav class="primary-navigation" aria-label="Hauptnavigation">
+        <a id="communityChatHome" class="admin-btn member-only" href="/"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v12H9l-5 4zm4 5h8m-8 3h6"/></svg>Chat</a>
+        <a id="communityCalendar" class="admin-btn member-only" href="/kalender" data-community-feature="calendar"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="15" rx="2"/><path d="M3 11h18M8 3v5m8-5v5"/></svg>Kalender</a>
+        <a id="communityGames" class="admin-btn member-only" href="/games" data-community-feature="games"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h8a4 4 0 0 1 3.8 2.8l1.8 5.5a2.3 2.3 0 0 1-3.6 2.6l-2.6-2H8.6l-2.6 2a2.3 2.3 0 0 1-3.6-2.6l1.8-5.5A4 4 0 0 1 8 7Zm0 2.5v4m-2-2h4"/><circle cx="15.5" cy="10.5" r=".65"/><circle cx="18" cy="12.5" r=".65"/></svg>Games</a>
+        <div class="game-links">
+          <button id="toggleGamesBtn" class="admin-btn header-utility" type="button" aria-controls="gamesMenu" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.5"/><path d="M12 7.5V14m-5 0h10l4 4v2H3v-2zm-4 4h18"/></svg>
+            Spielelinks
+            <svg class="game-links-caret" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+          </button>
+          <section id="gamesMenu" class="games-menu" aria-labelledby="toggleGamesBtn" hidden inert>
+            <svg width="0" height="0" hidden aria-hidden="true"><symbol id="game-link-outbound" viewBox="0 0 24 24"><path d="M13 5h6v6m0-6-8 8m7 1v5H5V6h5"/></symbol></svg>
+            <a href="https://makeitmeme.com/de/" target="_blank" rel="noopener" class="member-only">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 13a4 4 0 0 0 8 0M9 9h.01M15 9h.01"/></svg>
+              Make It Meme <svg class="game-link-outbound" aria-hidden="true"><use href="#game-link-outbound"/></svg>
+            </a>
+            <a href="https://skribbl.io/" target="_blank" rel="noopener" class="member-only">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 20 4-.8L20 7l-3-3L5 16zm10-13 3 3"/></svg>
+              Skribbl.io <svg class="game-link-outbound" aria-hidden="true"><use href="#game-link-outbound"/></svg>
+            </a>
+            <a href="https://agar.io/" target="_blank" rel="noopener" class="member-only">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="13" r="5"/><circle cx="17.5" cy="6.5" r="2.5"/><circle cx="18" cy="17" r="1.5"/></svg>
+              Agar.io <svg class="game-link-outbound" aria-hidden="true"><use href="#game-link-outbound"/></svg>
+            </a>
+            <a href="https://openguessr.com/multiplayer" target="_blank" rel="noopener" class="member-only">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M4 12h16M12 4c4 4 4 12 0 16m0-16c-4 4-4 12 0 16"/></svg>
+              OpenGuessr <svg class="game-link-outbound" aria-hidden="true"><use href="#game-link-outbound"/></svg>
+            </a>
+            <a class="game-link-original" href="/spiel.html" target="_blank" rel="noopener">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v10H5zm3 14h8m-4-4v4M8 11h4m-2-2v4m6-2h.01"/></svg>Mein Spiel
+            </a>
+          </section>
+        </div>
       </nav>
       <div class="chat-header-actions">
         <button id="guestSettings" class="admin-btn guest-only" type="button">Einstellungen</button>
@@ -29,7 +58,6 @@
         </button>
         <button id="profileBtn" class="admin-btn hidden">Profil</button>
         <button id="voiceMobileToggle" class="admin-btn header-utility" type="button" aria-label="Voice-Chat öffnen" title="Voice-Chat" aria-controls="voicePanelMobile" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 10V6a3 3 0 0 1 6 0v4a3 3 0 0 1-6 0Zm-3 0a6 6 0 0 0 12 0m-6 6v5m-3 0h6"/></svg></button>
-        <button id="toggleGamesBtn" class="admin-btn header-utility" type="button" aria-label="Weitere Spiel-Links" title="Weitere Spiel-Links" aria-controls="gamesMenu" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 5h6v6m0-6-8 8m7 1v5H5V6h5"/></svg></button>
         <button id="adminToggle" class="admin-btn hidden">Admin</button>
         <a class="admin-btn" href="/Jugendwort/" data-guest-lock data-preserve-voice>Jugendwort</a>
         <button id="guestLogin" class="admin-btn guest-only" type="button">Anmelden</button>
@@ -305,34 +333,7 @@
       <div class="games-content"></div>
     </main>
 
-    <!-- Games-Menü -->
-    <section id="gamesMenu" class="games-menu" aria-label="Weitere Spiel-Links" hidden>
-      <div class="games-list">
-        <a
-          href="https://makeitmeme.com/de/"
-          target="_blank"
-          class="game-btn member-only meme"
-          >Make It Meme</a
-        >
-        <a href="https://skribbl.io/" target="_blank" class="game-btn member-only skribbl"
-          >Skribbl.io</a
-        >
-        <a href="https://agar.io/" target="_blank" class="game-btn member-only agario"
-          >Agar.io</a
-        >
-        <a
-          href="https://openguessr.com/multiplayer"
-          target="_blank"
-          class="game-btn member-only guessr"
-          >OpenGuessr</a
-        >
-        <a href="/spiel.html" target="_blank" class="game-btn meinspiel"
-          >🎮 Mein Spiel</a
-        >
-      </div>
-    </section>
-
-    <!-- Voice-Menü rechts in der Mitte (wie Games-Menü links) -->
+    <!-- Voice-Menü rechts in der Mitte -->
     <div id="voiceMenu" class="voice-menu closed">
       <div id="voicePanelMobile" class="voice-panel-side" aria-hidden="true"></div>
     </div>

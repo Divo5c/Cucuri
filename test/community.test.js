@@ -153,16 +153,46 @@ test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda"
       const games = nav.getByRole("link", { name: process.env.CUCURI_BROWSER_BASELINE ? "Spiele" : "Games", exact: true });
       await games.waitFor();
       assert.equal(await page.locator('header a[href="/games"]').count(), 1);
-      assert.ok(await nav.locator("a").evaluateAll((links) => {
-        const bounds = links.map((link) => link.getBoundingClientRect());
-        return bounds.every((rect, i) => rect.left >= 0 && rect.right <= innerWidth &&
-          (i === 0 || bounds[i - 1].right <= rect.left));
-      }));
+      const bounds = await nav.locator(":scope > a, #toggleGamesBtn").evaluateAll((links) =>
+        links.map((link) => link.getBoundingClientRect().toJSON()));
+      assert.ok(bounds.every((rect, i) => rect.left >= 0 && rect.right <= width &&
+        bounds.slice(0, i).every((other) => other.right <= rect.left || other.bottom <= rect.top)),
+      JSON.stringify({ width, bounds }));
       if (!process.env.CUCURI_BROWSER_BASELINE) {
-        assert.ok(await nav.evaluate((navigation) =>
-          navigation.getBoundingClientRect().left >= document.querySelector(".chat-title").getBoundingClientRect().right + 4));
+        assert.ok(await nav.evaluate((navigation) => {
+          const navBox = navigation.getBoundingClientRect();
+          const title = document.querySelector(".chat-title").getBoundingClientRect();
+          return navBox.top >= title.bottom || navBox.left >= title.right + 4;
+        }));
       }
       await save("navigation");
+      if (!process.env.CUCURI_BROWSER_BASELINE) {
+        const linksTrigger = nav.getByRole("button", { name: "Spielelinks", exact: true });
+        const links = page.locator("#gamesMenu");
+        assert.equal(await page.locator("#toggleGamesBtn").count(), 1);
+        assert.equal(await links.count(), 1);
+        assert.equal(await page.locator(".chat-header-actions #toggleGamesBtn").count(), 0);
+        await linksTrigger.click();
+        await links.waitFor();
+        assert.equal(await linksTrigger.getAttribute("aria-expanded"), "true");
+        assert.deepEqual(await links.getByRole("link").evaluateAll((items) => items.map((item) => item.getAttribute("href"))), [
+          "https://makeitmeme.com/de/", "https://skribbl.io/", "https://agar.io/",
+          "https://openguessr.com/multiplayer", "/spiel.html",
+        ]);
+        assert.ok(await links.evaluate((panel) => {
+          const bounds = panel.getBoundingClientRect();
+          const trigger = document.getElementById("toggleGamesBtn").getBoundingClientRect();
+          return bounds.left >= 0 && bounds.right <= innerWidth && bounds.top >= trigger.bottom && bounds.bottom <= innerHeight;
+        }));
+        await save("spielelinks");
+        await page.keyboard.press("Escape");
+        await links.waitFor({ state: "hidden" });
+        assert.equal(await linksTrigger.evaluate((button) => button === document.activeElement), true);
+        await linksTrigger.click();
+        await page.locator(".chat-title").click();
+        await links.waitFor({ state: "hidden" });
+        assert.equal(await linksTrigger.getAttribute("aria-expanded"), "false");
+      }
       await games.click();
       await page.getByRole("heading", { name: "Games Hub", exact: true }).waitFor();
       await nav.getByRole("link", { name: "Kalender", exact: true }).click();
