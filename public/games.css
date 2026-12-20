@@ -13,6 +13,11 @@
 }
 #communityGames[aria-current="page"] { background: rgba(var(--accent-rgb), .16); }
 #communityGames:active { transform: scale(.96); }
+@media (max-width: 360px) {
+  .chat-header .primary-navigation { gap: .2rem; }
+  .chat-header .primary-navigation .admin-btn { padding-inline: .4rem; }
+  #communityGames { margin-inline-start: .12rem; }
+}
 @media (prefers-reduced-motion: reduce) {
   #communityGames { transition: none; }
   #communityGames:is(:hover, :active) { transform: none; }

@@ -158,6 +158,10 @@ test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda"
         return bounds.every((rect, i) => rect.left >= 0 && rect.right <= innerWidth &&
           (i === 0 || bounds[i - 1].right <= rect.left));
       }));
+      if (!process.env.CUCURI_BROWSER_BASELINE) {
+        assert.ok(await nav.evaluate((navigation) =>
+          navigation.getBoundingClientRect().left >= document.querySelector(".chat-title").getBoundingClientRect().right + 4));
+      }
       await save("navigation");
       await games.click();
       await page.getByRole("heading", { name: "Games Hub", exact: true }).waitFor();
