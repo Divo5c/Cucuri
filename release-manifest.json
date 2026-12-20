@@ -454,7 +454,7 @@
     },
     {
       "path": "public/games.css",
-      "sha256": "4175b6f2f1d682b88dc75277958ad45dbd4feddeb799168e0d0c6b0fef09d903"
+      "sha256": "03cfc3ec1676effb1223e8dd99562b7dba96ff0d4b515cd25e724c55d5f4fd15"
     },
     {
       "path": "public/impressum.html",
@@ -502,7 +502,7 @@
     },
     {
       "path": "public/style.css",
-      "sha256": "145809283db26d208bb2887549ce2cdb7a167b1979d00ba66ed752d2e047ca9b"
+      "sha256": "fa76c776bc333705040311e499612adfbe9f28d18023aa5c59c5b4703a03202b"
     },
     {
       "path": "render.staging.yaml",
@@ -586,7 +586,7 @@
     },
     {
       "path": "test/community.test.js",
-      "sha256": "a4cbf5ac6c5339869ad9a255d2aa6a76360c4b1bdb9d4676031f6218de010260"
+      "sha256": "b656f27346722d260070057f3f1d57abf13636318d851cf10fb94902da478168"
     },
     {
       "path": "test/fixtures/school-calendar.synthetic.json",

@@ -152,6 +152,22 @@ test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda"
       const nav = page.getByRole("navigation", { name: "Hauptnavigation" });
       const games = nav.getByRole("link", { name: process.env.CUCURI_BROWSER_BASELINE ? "Spiele" : "Games", exact: true });
       await games.waitFor();
+      const readNavStyles = () => nav.locator(":scope > a, #toggleGamesBtn").evaluateAll((buttons) =>
+        buttons.map((button) => {
+          const css = getComputedStyle(button);
+          return { id: button.id, color: css.color, background: css.backgroundColor, border: css.borderTopColor, shadow: css.boxShadow };
+        }));
+      const assertNavState = async (...active) => {
+        await page.mouse.move(1, 880);
+        const styles = await readNavStyles();
+        const yellow = "rgb(250, 204, 21)";
+        assert.deepEqual(styles.filter(({ color }) => color === yellow).map(({ id }) => id), active);
+        const expectedNeutral = { color: "rgb(255, 255, 255)", background: "rgba(0, 0, 0, 0)",
+          border: "rgba(255, 255, 255, 0.28)", shadow: "none" };
+        for (const { id, ...style } of styles) {
+          if (!active.includes(id)) assert.deepEqual(style, expectedNeutral, id);
+        }
+      };
       assert.equal(await page.locator('header a[href="/games"]').count(), 1);
       const bounds = await nav.locator(":scope > a, #toggleGamesBtn").evaluateAll((links) =>
         links.map((link) => link.getBoundingClientRect().toJSON()));
@@ -165,6 +181,7 @@ test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda"
           return navBox.top >= title.bottom || navBox.left >= title.right + 4;
         }));
       }
+      if (!process.env.CUCURI_BROWSER_BASELINE) await assertNavState("communityChatHome");
       await save("navigation");
       if (!process.env.CUCURI_BROWSER_BASELINE) {
         const linksTrigger = nav.getByRole("button", { name: "Spielelinks", exact: true });
@@ -175,6 +192,7 @@ test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda"
         await linksTrigger.click();
         await links.waitFor();
         assert.equal(await linksTrigger.getAttribute("aria-expanded"), "true");
+        await assertNavState("communityChatHome", "toggleGamesBtn");
         assert.deepEqual(await links.getByRole("link").evaluateAll((items) => items.map((item) => item.getAttribute("href"))), [
           "https://makeitmeme.com/de/", "https://skribbl.io/", "https://agar.io/",
           "https://openguessr.com/multiplayer", "/spiel.html",
@@ -192,11 +210,22 @@ test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda"
         await page.locator(".chat-title").click();
         await links.waitFor({ state: "hidden" });
         assert.equal(await linksTrigger.getAttribute("aria-expanded"), "false");
+        await assertNavState("communityChatHome");
+        if (width === 1440) {
+          const calendarLink = nav.getByRole("link", { name: "Kalender", exact: true });
+          for (const item of [calendarLink, games, linksTrigger]) {
+            await item.hover();
+            assert.equal(await item.evaluate((element) => getComputedStyle(element).backgroundColor), "rgba(250, 204, 21, 0.07)");
+          }
+          await assertNavState("communityChatHome");
+        }
       }
       await games.click();
       await page.getByRole("heading", { name: "Games Hub", exact: true }).waitFor();
+      if (!process.env.CUCURI_BROWSER_BASELINE) await assertNavState("communityGames");
       await nav.getByRole("link", { name: "Kalender", exact: true }).click();
       const calendar = page.locator("#calendarPanel");
+      if (!process.env.CUCURI_BROWSER_BASELINE) await assertNavState("communityCalendar");
       for (const view of ["Monat", "Woche", "Agenda"]) {
         await calendar.getByRole("button", { name: view, exact: true }).click();
         await calendar.locator(".calendar-content").getByRole("button", { name: /\[Demo\] Lernrunde/ }).waitFor();

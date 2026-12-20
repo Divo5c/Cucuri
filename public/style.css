@@ -822,9 +822,27 @@ a.admin-btn { text-decoration: none; }
   width: 1.05rem; height: 1.05rem; flex: none; fill: none; stroke: currentColor;
   stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round;
 }
-.primary-navigation a[aria-current="page"], .header-utility[aria-expanded="true"] {
+.header-utility[aria-expanded="true"] {
   color: var(--accent); background: var(--surface-active); border-color: rgba(var(--accent-rgb), .46);
 }
+:is(.primary-navigation > .admin-btn, .primary-navigation .game-links > .admin-btn) {
+  color: #fff; background: transparent; border-color: rgba(255, 255, 255, .28); box-shadow: none;
+  transition: color .18s ease, background-color .18s ease, border-color .18s ease, transform .18s ease;
+}
+:is(.primary-navigation > .admin-btn, .primary-navigation .game-links > .admin-btn):hover {
+  box-shadow: none; transform: none;
+}
+@media (hover: hover) {
+  :is(.primary-navigation > .admin-btn, .primary-navigation .game-links > .admin-btn):hover {
+    background-color: rgba(var(--accent-rgb), .07);
+    border-color: rgba(var(--accent-rgb), .35);
+    transform: translateY(-1px);
+  }
+}
+:is(.primary-navigation > .admin-btn, .primary-navigation .game-links > .admin-btn):is([aria-current="page"], [aria-expanded="true"]) {
+  color: var(--accent); background-color: var(--surface-active); border-color: rgba(var(--accent-rgb), .46);
+}
+:is(.primary-navigation > .admin-btn, .primary-navigation .game-links > .admin-btn):active { transform: scale(.96); }
 .chat-header :is(a, button):focus-visible, .modal :is(a, button, input, textarea):focus-visible {
   outline: 2px solid var(--focus-ring); outline-offset: 2px;
 }
@@ -832,14 +850,7 @@ a.admin-btn { text-decoration: none; }
 #voiceMobileToggle { display: none; }
 /* Spielelinks in der Hauptnavigation */
 .game-links { position: relative; }
-#toggleGamesBtn {
-  color: var(--accent); white-space: nowrap;
-  border-color: rgba(var(--accent-rgb), .35);
-}
-#toggleGamesBtn:is(:hover, [aria-expanded="true"]) {
-  background: rgba(var(--accent-rgb), .1);
-  border-color: rgba(var(--accent-rgb), .6);
-}
+#toggleGamesBtn { white-space: nowrap; }
 #toggleGamesBtn .game-links-caret { width: .68rem; height: .68rem; transition: transform .18s ease; }
 #toggleGamesBtn[aria-expanded="true"] .game-links-caret { transform: rotate(180deg); }
 .games-menu {
@@ -889,6 +900,8 @@ a.admin-btn { text-decoration: none; }
 }
 @media (prefers-reduced-motion: reduce) {
   .games-menu, .primary-navigation .games-menu a, #toggleGamesBtn .game-links-caret { transition: none; }
+  :is(.primary-navigation > .admin-btn, .primary-navigation .game-links > .admin-btn) { transition: none; }
+  :is(.primary-navigation > .admin-btn, .primary-navigation .game-links > .admin-btn):is(:hover, :active) { transform: none; }
 }
 .voice-menu.closed .voice-panel-side { visibility: hidden; }
 .modal-content button.close {
