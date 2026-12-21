@@ -87,3 +87,19 @@ Die beiden historischen XP-Prüfpunkte sind für den aktuellen Release **NICHT A
 ## Folgestand 9B.4
 
 Render bestätigte erneut den Produktionsbranch `production`, Free, Frankfurt und Auto-Deploy aus. Die Sicherheitsprüfung des öffentlichen Review-Kandidaten ersetzt private Betreiberangaben durch Staging-Hinweise und nutzt ausschließlich einen synthetischen Kalenderdatensatz. Die geplante Atlas-Dienstidentität und der Namespace sind fest getrennt. Die Matrix wertet tatsächliches Online-Staging und externe Geräte erst nach der Abnahme. [Prüf- und Einrichtungsdetails](online-staging.md)
+
+## Aktuelle Einordnung 9C
+
+| Prüfpunkt | Priorität | Stand und Freigabegrenze |
+| --- | --- | --- |
+| B01 · Alt-Atlas und historische Secrets | P0 | **BLOCKIERT.** Wiederhergestellter Owner-Zugang und Widerruf sind unbelegt. Der Fresh Start sichert die Altumgebung nicht ab. |
+| B02 · Altbestand, Backups und Restore | P0 | **BLOCKIERT.** Entscheidung zum Altbestand und freigegebener Produktions-Restore-Nachweis fehlen. Synthetisches Restore ist historisch belegt. |
+| B03 · Verantwortlichkeit und Rechtsseiten | P0 | **BLOCKIERT.** Persönliche Designabnahme liegt vor. Datenschutzfreigabe durch die verantwortliche erwachsene Person und produktive Betreiberangaben stehen aus. |
+| B04/B15 · Release-SHA, CI, Branchschutz und Secret-Management | P1/P3 | CI am bisherigen Review-SHA und Kandidatenscan belegt. Produktions-Branchschutz, Freigabe des finalen SHA und Secret-Ablage im Produktivziel separat nachweisen. |
+| B05/B10/B16 · Produktion, Divo und Node | P1/P3 | Staging-Profil und Node-Ziel erprobt. Produktivrolle, produktive Divo-ID, exakte HTTPS-Origin, Secret-Store und sicherer Rückfallstand fehlen. |
+| B06/B11/B13 · Staging, Geräte und Kapazität | P1/P2 | Geschütztes Online-Staging am Ausgangs-SHA `e03225c` und lokale Browserregression bestätigt. Physische Geräte, Firefox/Safari, manuelle Accessibility, zwei getrennte Netze, externer TURN und Kapazität im Ziel bleiben offen. |
+| B07/B14 · XP- und Kontenmigration | P1/P2 | Migration entfällt wegen frischer Konten. Altbestand bleibt gesondert geregelt. Sitzungswiderruf und Neustart weiter im Ziel prüfen. |
+| B08/B09 · Jugendwort und Abnahme | P1 | Persönliche Designabnahme laut Projektleitung abgeschlossen. Die offizielle Sieben-Tage-Abstimmung erfordert eine neue Freigabe. |
+| B12 · Operatives Runbook | P2 | [Produktionsablauf](production-cutover-9c.md) ergänzt. Vor dem Cutover Werte und Zuständigkeiten am Ziel bestätigen. |
+
+**Produktion bleibt NO-GO.** Die Staging-Funktionsprüfung und der CI-Nachweis für die Kalenderbeschriftung werden getrennt vom historischen Gesamtstand geführt.

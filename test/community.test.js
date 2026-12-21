@@ -117,7 +117,7 @@ async function communityFixture(t, names, options) {
   return { uri, origin, connect, db, peers, started };
 }
 
-test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda", {
+test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Terminliste", {
   skip: (!testMongo || !process.env.CUCURI_TEST_PLAYWRIGHT_PATH) && "MongoDB und Playwright konfigurieren",
   timeout: 35000,
 }, async (t) => {
@@ -226,7 +226,7 @@ test("9B.5 Games-Navigation und synthetische Termine in Monat, Woche und Agenda"
       await nav.getByRole("link", { name: "Kalender", exact: true }).click();
       const calendar = page.locator("#calendarPanel");
       if (!process.env.CUCURI_BROWSER_BASELINE) await assertNavState("communityCalendar");
-      for (const view of ["Monat", "Woche", "Agenda"]) {
+      for (const view of ["Monat", "Woche", process.env.CUCURI_BROWSER_BASELINE ? "Agenda" : "Terminliste"]) {
         await calendar.getByRole("button", { name: view, exact: true }).click();
         await calendar.locator(".calendar-content").getByRole("button", { name: /\[Demo\] Lernrunde/ }).waitFor();
         await save(view.toLowerCase());

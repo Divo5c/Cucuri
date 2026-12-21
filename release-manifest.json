@@ -93,6 +93,10 @@
       "sha256": "60fffe0ab41bd67128833b1e8b73bb852a84de69446d6172d13dc7d97944f05b"
     },
     {
+      "path": "docs/production-cutover-9c.md",
+      "sha256": "1089f84eb7451e22f5fdf8fdc8d7c995f04e9d851dbf43961c39baaf05a479fb"
+    },
+    {
       "path": "docs/release-2.0.0.md",
       "sha256": "cdb74ceccdc16662f1fc62c77c491cea8c32057c8f0c9865629a4f18c3970da5"
     },
@@ -106,7 +110,7 @@
     },
     {
       "path": "docs/release-readiness-matrix.md",
-      "sha256": "9de3d6333c4c1bd528ef5728f5b13f300be7352a9366bf5264ff2d10a1a04690"
+      "sha256": "8541868d540d66d7608a43a8edf9dbcc26aac5a5ecbc0773ac0b707f6ea4aa96"
     },
     {
       "path": "docs/release-roadmap.md",
@@ -462,7 +466,7 @@
     },
     {
       "path": "public/index.html",
-      "sha256": "35b08f02da2e3534e775f5000b908ce1e9cc4b5e180cfd95be536288100ed7a8"
+      "sha256": "334e86b029e5598bf181181ee7b9c2d435b7c971fc3592f32810f7fefacaa80f"
     },
     {
       "path": "public/legal.css",
@@ -586,7 +590,7 @@
     },
     {
       "path": "test/community.test.js",
-      "sha256": "b656f27346722d260070057f3f1d57abf13636318d851cf10fb94902da478168"
+      "sha256": "6583e96a5dc376eb58cf962704be358bc810e9cf8d3ab7fb361823f1f3ab5f16"
     },
     {
       "path": "test/fixtures/school-calendar.synthetic.json",
