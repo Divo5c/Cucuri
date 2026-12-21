@@ -12,6 +12,7 @@ const { resetPhase3Xp } = require("../scripts/reset-phase3-xp");
 const { hashToken } = require("../lib/session-security");
 const { EVENT_ID } = require("../lib/jugendwort");
 const { initializeFreshDatabase, verifyFreshAdmin } = require("../lib/fresh-start");
+const { createCommunityControls } = require("../lib/community-controls");
 const { writeSyntheticSnapshot, restoreSyntheticSnapshot } = require("../scripts/local-bson-rehearsal.cjs");
 
 const project = path.resolve(__dirname, "..");
@@ -298,6 +299,79 @@ test("9B.3 Fresh Start, Freigabe und einmaliger 8c-Start über sieben Tage", { s
   const final = await (await call("/api/jugendwort/ballot", memberToken)).json();
   assert.equal(final.closed, true);
   assert.deepEqual(final.result.winners, ["trei"]);
+});
+
+test("Offene Registrierung im Produktionsprofil: Sofortlogin, Rollen, Datenschutz und Wartung", { skip: !testMongo }, async (t) => {
+  const uri = isolatedTestUri();
+  const client = await new MongoClient(uri).connect();
+  const db = client.db();
+  t.after(async () => { await db.dropDatabase(); await client.close(); });
+  const adminId = await initializeFreshDatabase(client, db, "production", password);
+  const origin = await startServer(t, uri, { hostProfile: "production", adminOverride: adminId });
+  const connect = () => {
+    const socket = io(origin, { transports: ["websocket"], reconnection: false });
+    t.after(() => socket.disconnect());
+    return socket;
+  };
+  const call = (route, token, body) => fetch(origin + route, {
+    method: body ? "POST" : "GET",
+    headers: {
+      ...(token && { Authorization: "Bearer " + token }),
+      ...(body && { "Content-Type": "application/json" }),
+    },
+    ...(body && { body: JSON.stringify(body) }),
+  });
+  const changeRegistration = (token, mode) =>
+    call("/api/admin/actions", token, { type: "system.registration", mode, confirm: true });
+
+  const root = (await login(connect(), "Divo")).session;
+  const modes = (await (await call("/api/admin/state", root.token)).json()).registrationModes;
+  assert.deepEqual(modes, ["closed", "approval", "open"]);
+  const guest = connect();
+  const credentials = { username: "OffenesTestkonto", password };
+  assert.match(await request(guest, "register", "registerError", credentials), /geschlossen/);
+  assert.equal((await changeRegistration(null, "open")).status, 403);
+  assert.equal((await changeRegistration(root.token, "invite")).status, 400);
+  assert.equal((await changeRegistration(root.token, "open")).status, 200);
+  const stagingControls = createCommunityControls(db, { hostProfile: "staging" });
+  assert.equal((await stagingControls.initialize()).registration, "closed");
+  await assert.rejects(stagingControls.save({ registration: "open" }), /Unzulässiger Registrierungsmodus/);
+  assert.match(await request(guest, "register", "registerError", { ...credentials, username: "dIvO" }), /nicht verfügbar/);
+  assert.match(await request(guest, "register", "registerError", { ...credentials, password: "kurz" }), /Passwort/);
+
+  const adminSocket = connect();
+  const currentRoot = (await login(adminSocket, "Divo")).session;
+  const date = "2027-01-15";
+  const privateEvent = await acknowledge(adminSocket, "calendarSave", {
+    title: "Privater synthetischer Termin", day: date, allDay: true, category: "other", visibility: "private",
+  });
+  assert.equal(privateEvent.ok, true);
+  const { session, progress } = await registerOpen(guest, credentials.username);
+  assert.equal(progress.level, 1);
+  assert.equal(progress.xp, 0);
+  assert.equal(session.isAdmin, false);
+  assert.equal(session.remembered, false);
+  const account = await db.collection("users").findOne({ username: credentials.username });
+  assert.ok(await bcrypt.compare(password, account.password));
+  assert.match(account.authTokenHash, /^[a-f0-9]{64}$/);
+  assert.notEqual(account.authTokenHash, session.token);
+  assert.equal(account.approvalPending, undefined);
+  assert.equal(await db.collection("community_invites").countDocuments(), 0);
+  assert.match(await request(connect(), "register", "registerError", credentials), /nicht verfügbar/);
+
+  assert.equal((await call("/api/admin/state", session.token)).status, 403);
+  assert.equal((await changeRegistration(session.token, "closed")).status, 403);
+  assert.deepEqual((await acknowledge(guest, "calendarList", { from: date, to: date })).entries, []);
+  assert.ok((await acknowledge(guest, "calendarList", { target: privateEvent.id })).error);
+  assert.deepEqual((await acknowledge(guest, "notificationList")).rows, []);
+
+  assert.equal((await call("/api/admin/actions", currentRoot.token,
+    { type: "system.maintenance", enabled: true, confirm: true })).status, 200);
+  assert.match(await request(connect(), "register", "registerError", { ...credentials, username: "WartungsKonto" }), /geschlossen/);
+  assert.equal((await changeRegistration(currentRoot.token, "closed")).status, 200);
+  assert.deepEqual(await db.collection("community_config").findOne({ _id: "settings" }, { projection: { _id: 0, registration: 1, maintenance: 1 } }),
+    { registration: "closed", maintenance: true });
+  assert.equal(await db.collection("users").countDocuments(), 2);
 });
 
 test("9B.1 Registrierung ist ohne lokale Freigabe geschlossen und widerrufene Sitzungen bleiben gesperrt", { skip: !testMongo }, async (t) => {
@@ -2957,9 +3031,20 @@ async function login(socket, username, token) {
   return { session, history, progress };
 }
 
+async function registerOpen(socket, username) {
+  const historyReady = receive(socket, "loadHistory");
+  const progressReady = receive(socket, "xpUpdate");
+  const [session, history, progress] = await Promise.all([
+    request(socket, "register", "loginSuccess", { username, password }), historyReady, progressReady,
+  ]);
+  assert.equal(session.username, username);
+  assert.ok(session.token);
+  return { session, history, progress };
+}
+
 async function startServer(t, uri, { controlledClock = false, pollTime = null, guestTicks = false, noticeFailure = false,
   registrationFailure = false, gameClock = false, loadProbe = false, soundboardFixture = false, openRegistration = true,
-  sessionResetOnRestart = false, logoutFailure = false, unpublishedPoll = false, adminOverride = testAdminId } = {}) {
+  sessionResetOnRestart = false, logoutFailure = false, unpublishedPoll = false, adminOverride = testAdminId, hostProfile = "" } = {}) {
   if (pollTime !== null && !unpublishedPoll) {
     const client = await new MongoClient(uri).connect();
     try {
@@ -2970,9 +3055,20 @@ async function startServer(t, uri, { controlledClock = false, pollTime = null, g
   }
   const withIpc = controlledClock || pollTime !== null || guestTicks || noticeFailure || gameClock || loadProbe;
   const catalog = soundboardFixture ? makeSoundboardFixture(t) : null;
+  const hostedUri = new URL("mongodb+srv://register.fixture.mongodb.net/cucuri");
+  hostedUri.username = "cucuri_prod";
+  hostedUri.password = "synthetic-account";
   const bootstrap = `
     require('dotenv').config = () => ({ parsed: {} });
     const appPath = require.resolve('./server.js');
+    if (${Boolean(hostProfile)}) {
+      const mongoose = require('mongoose');
+      const connect = mongoose.connect.bind(mongoose);
+      const loopback = new URL(${JSON.stringify(uri)});
+      if (loopback.protocol !== 'mongodb:' || !['localhost', '127.0.0.1', '[::1]'].includes(loopback.hostname) ||
+          !/^\\/cucuri_test_[a-z0-9]+$/.test(loopback.pathname)) throw new Error('Isolierte Loopback-Datenbank erforderlich');
+      mongoose.connect = (_uri, options) => connect(loopback.href, { ...options, dbName: loopback.pathname.slice(1), tls: false });
+    }
     const soundboardFixture = ${JSON.stringify(catalog)};
     if (soundboardFixture) {
       const catalogPath = require.resolve('./lib/soundboard-catalog');
@@ -3097,7 +3193,9 @@ async function startServer(t, uri, { controlledClock = false, pollTime = null, g
   const server = spawn(process.execPath, ["-e", bootstrap], {
     cwd: project,
     env: {
-      ...process.env, MONGO_URI: uri, RENDER: "", CUCURI_ADMIN_USER_ID: String(adminOverride), DEBUG: "",
+      ...process.env, MONGO_URI: hostProfile ? hostedUri.href : uri, RENDER: hostProfile ? "true" : "",
+      ...(hostProfile && { CUCURI_HOST_PROFILE: hostProfile, CUCURI_ATLAS_HOST: hostedUri.hostname, CORS_ORIGIN: "https://registration.invalid" }),
+      CUCURI_ADMIN_USER_ID: String(adminOverride), DEBUG: "",
       CUCURI_LOCAL_OPEN_REGISTRATION: String(openRegistration),
       CUCURI_EXPIRE_SESSIONS_ON_RESTART: String(sessionResetOnRestart),
       CUCURI_STUN_URL: "stun:127.0.0.1:9",
@@ -3197,16 +3295,12 @@ test("Chat, Login, Voice und Admin-XP mit lokaler MongoDB", {
   const admin = await connect();
   const returning = await connect();
   let aliceToken;
-  const register = (socket, username) => request(socket, "register", "registerSuccess", { username, password });
-
   await t.test("Registrierung, Passwort-/Token-Login, Präsenz und persistierter Chat", async () => {
-    await register(alice, "AliceTest");
-    await register(bob, "BobTest");
-    const aliceLogin = await login(alice, "AliceTest");
+    const aliceLogin = await registerOpen(alice, "AliceTest");
     aliceToken = aliceLogin.session.token;
     assert.equal(aliceLogin.progress.level, 1);
     const presence = receive(alice, "updateUserList", ({ online }) => online.some((entry) => entry.username === "BobTest"));
-    const bobLogin = await login(bob, "BobTest");
+    const bobLogin = await registerOpen(bob, "BobTest");
     await presence;
 
     assert.deepEqual(await request(alice, "saveProfile", "profileSaved", { bio: "Testprofil", color: "#79dce8", avatar: "🎮" }), { ok: true });
@@ -3722,8 +3816,7 @@ test("Gastmodus: getrennte HTTP- und WebSocket-Datenströme und widerrufene Sitz
 
   await request(stranger, "loginWithToken", "loginError", { username: "InternesMitglied", token: "a".repeat(64) });
   const credentials = { username: "GastWirdMitglied", password };
-  await request(stranger, "register", "registerSuccess", credentials);
-  const promoted = await login(stranger, credentials.username);
+  const promoted = await registerOpen(stranger, credentials.username);
   assert.equal(promoted.progress.xp, 0);
   assert.ok(promoted.history.some(({ msg }) => msg === "Privater Nachrichtentext A"));
   assert.equal((await request(stranger, "getProfile", "profileData", { username: "InternesMitglied" })).bio, "Internes Testprofil");
@@ -3858,11 +3951,16 @@ test("Login, Gastansicht und Voice auf Desktop, Tablet und Mobil", {
         await page.locator("#sendBtn").click();
         await assertLogin();
         await page.locator("#switchToRegister").click();
+        await hidden("#invitationField");
         await page.locator("#regUsername").fill(username);
         await page.locator("#regPassword").fill(password);
         await page.locator("#registerBtn").click();
-        await page.getByText("Registriert. Du kannst dich jetzt anmelden.").waitFor();
-        await signIn();
+        await shown("#logoutBtn");
+        await hidden("#authModal");
+        assert.deepEqual(await page.evaluate(() => ({
+          session: Boolean(sessionStorage.getItem("cucuri_session")),
+          persistent: Boolean(localStorage.getItem("cucuri_session")),
+        })), { session: true, persistent: false });
         await page.reload();
         await shown("#logoutBtn");
         await hidden("#authModal");

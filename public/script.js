@@ -179,9 +179,9 @@ document.addEventListener("DOMContentLoaded", () => {
   });
   ["regUsername", "regPassword", "loginUsername", "loginPassword"].forEach((id) => $(id)?.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); $(id.startsWith("reg") ? "registerBtn" : "loginBtn")?.click(); } }));
   socket.on("registerSuccess", (result) => {
+    $("regPassword").value = "";
     if (activeUser()) return;
     $("loginUsername").value = $("regUsername").value.trim();
-    $("regPassword").value = "";
     $("registerError").textContent = "";
     openAuth();
     $("loginError").textContent = result?.pending ? "Dein Konto wartet auf die manuelle Freigabe." : "Registriert. Du kannst dich jetzt anmelden.";
@@ -222,7 +222,7 @@ document.addEventListener("DOMContentLoaded", () => {
       socket.emit("loginWithToken", { username: session.username, token: session.token });
     } else if (wantsYouthLogin) openAuth();
   });
-  socket.on("loginSuccess", ({ username, token, isAdmin, showUserLevels }) => {
+  socket.on("loginSuccess", ({ username, token, isAdmin, showUserLevels, remembered }) => {
     if (!username) return;
     endLoginPending();
     sessionUsername = username;
@@ -239,7 +239,7 @@ document.addEventListener("DOMContentLoaded", () => {
     gamesModule?.reset();
     closeAuth();
     setLevelVisibility(showUserLevels);
-    cucuriSession.save(username, token, $("rememberMe").checked);
+    cucuriSession.save(username, token, remembered ?? $("rememberMe").checked);
     soundboard.render();
     classCalendar.sync();
     syncGames();

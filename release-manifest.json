@@ -94,7 +94,7 @@
     },
     {
       "path": "docs/production-cutover-9c.md",
-      "sha256": "1089f84eb7451e22f5fdf8fdc8d7c995f04e9d851dbf43961c39baaf05a479fb"
+      "sha256": "12c478a8dfb68dc0486ab67d5b628382b487017387afd5f2e24ccb84be3aa3fe"
     },
     {
       "path": "docs/release-2.0.0.md",
@@ -170,7 +170,7 @@
     },
     {
       "path": "lib/community-controls.js",
-      "sha256": "d9e1ccaf6635f899ca0c509d6c1f6cb77ad91a7375345990ce1efa2875e88574"
+      "sha256": "ad6e5c7d8a0eaaa32c0507b4854e8c5d7b80b3cc93de374138ab6949300ff2e4"
     },
     {
       "path": "lib/community-rpc.js",
@@ -258,7 +258,7 @@
     },
     {
       "path": "public/admin/admin.js",
-      "sha256": "aa5abfc9744943502ad5bc3d1d7a56346542575a8412e792c1faff7e0c758cd7"
+      "sha256": "b660f842de97fb5fd4f55fe4547610d03853d5f130a56219d97acee24601d98f"
     },
     {
       "path": "public/admin/index.html",
@@ -486,7 +486,7 @@
     },
     {
       "path": "public/script.js",
-      "sha256": "446084db7c57dae8cdc605c4f1adb11199f3260f6d1794f564e59b307f242ded"
+      "sha256": "60913effd5283838bbf2d0d543ba7201bc538640369f8f8dddc3a752e44014d5"
     },
     {
       "path": "public/session.js",
@@ -582,7 +582,7 @@
     },
     {
       "path": "server.js",
-      "sha256": "70fc519610e28139b3a3ef5d21cad578f0d5f36d1cfa78d977848ec83d9fb84b"
+      "sha256": "0b316d240055f2215efd8ff12821c98c5a3968679955551bbc65a76e8882d4c0"
     },
     {
       "path": "test/activity-xp.test.js",
@@ -590,7 +590,7 @@
     },
     {
       "path": "test/community.test.js",
-      "sha256": "6583e96a5dc376eb58cf962704be358bc810e9cf8d3ab7fb361823f1f3ab5f16"
+      "sha256": "fabf3d72364b8fc79845fe4719288794ac8b624ab28e9f3bf74fd09918057881"
     },
     {
       "path": "test/fixtures/school-calendar.synthetic.json",

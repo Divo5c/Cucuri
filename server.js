@@ -450,7 +450,7 @@ const VoiceRoom =
   mongoose.models.VoiceRoom || mongoose.model("VoiceRoom", voiceRoomSchema);
 const controls = createCommunityControls(mongoose.connection, {
   localOpenRegistration: !hosted && isLocalMongoUri(MONGO_URI) && process.env.CUCURI_LOCAL_OPEN_REGISTRATION === "true",
-  approvalOnly: hosted,
+  hostProfile,
 });
 
 // ===== Profil-Whitelists (Avatar + Farbe) =====
@@ -1163,6 +1163,7 @@ io.on("connection", (socket) => {
     }
 
     const { username, password, invitation } = data || {};
+    const attempt = socket.data.authAttempt;
     if (typeof password !== "string" || password.length < 8 || Buffer.byteLength(password) > 72)
       return socket.emit("registerError", "Passwort: mindestens 8 Zeichen, höchstens 72 UTF-8-Bytes.");
     // Format-Regeln sind öffentlich → spezifische Meldung ist ok.
@@ -1226,6 +1227,7 @@ io.on("connection", (socket) => {
         );
 
       const passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+      let member;
       const error = await controls.serialize(async () => {
         if (controls.get().maintenance || controls.get().registration !== registration) {
           return "Die Registrierungseinstellungen wurden geändert.";
@@ -1234,6 +1236,13 @@ io.on("connection", (socket) => {
           const created = await controls.registerWithInvite(invitation, (session) =>
             User.create([{ username, password: passwordHash }], { session }));
           if (!created) return "Eine gültige, unbenutzte Einladung ist erforderlich.";
+        } else if (registration === "open" && socket.connected && !socket.data.member && socket.data.authAttempt === attempt) {
+          const { token, hash, expiresAt } = createSession(false, undefined, hashSession);
+          const account = new User({ username, password: passwordHash, authTokenHash: hash, authExpiresAt: expiresAt });
+          await withSessionWrite(account._id, async () => {
+            await account.save();
+            member = activateMember(account, token, hash, expiresAt, attempt, false);
+          });
         } else {
           await User.create({ username, password: passwordHash, ...(registration === "approval" && { approvalPending: true }) });
         }
@@ -1243,7 +1252,8 @@ io.on("connection", (socket) => {
       registerCreated(ip);
 
       socket.emit("registerSuccess", registration === "approval" ? { pending: true } : undefined);
-      broadcastUserList();
+      if (member) void loadMemberHistory(member);
+      else broadcastUserList();
     } catch (err) {
       // Race: zwei gleichzeitige Registrierungen → Unique-Index schlägt zu.
       // Gleiche neutrale Antwort, keine DB-Details, kein Stacktrace.
@@ -1266,7 +1276,7 @@ io.on("connection", (socket) => {
   // loginSuccess geht SOFORT raus; alles danach darf einen bereits
   // erfolgreichen Login niemals in einen loginError verwandeln
   // (sonst würde ein später DB-Schluckauf den User fälschlich ausloggen).
-  function activateMember(user, token, hash, expiresAt, attempt) {
+  function activateMember(user, token, hash, expiresAt, attempt, remembered) {
     const username = user.username;
     const userId = String(user._id);
     if (controls.get().maintenance && !isAdminId(userId)) {
@@ -1289,7 +1299,8 @@ io.on("connection", (socket) => {
     sessions.set(socket.id, username);
     socket.leave(GUEST_ROOM);
     socket.join(MEMBER_ROOM);
-    socket.emit("loginSuccess", { username, token, isAdmin: isAdminId(userId), showUserLevels: user.showUserLevels === true });
+    socket.emit("loginSuccess", { username, token, isAdmin: isAdminId(userId), showUserLevels: user.showUserLevels === true,
+      ...(remembered !== undefined && { remembered }) });
     soundboard.initialize(socket, user);
     const { chatLocked, slowSeconds } = controls.get();
     socket.emit("chatSettings", { chatLocked, slowSeconds });

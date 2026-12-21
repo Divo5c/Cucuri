@@ -381,7 +381,7 @@ function uptime(seconds) {
 }
 function system(state) {
   const settings = state.settings;
-  const registration = { open: "Geöffnet", closed: "Geschlossen", invite: "Nur mit Einladung", approval: "Manuelle Kontofreigabe" };
+  const registration = { open: "Offene Registrierung", closed: "Geschlossen", invite: "Nur mit Einladung", approval: "Manuelle Kontofreigabe" };
   const features = { chat: "Chat-Erweiterungen", search: "Chat-Suche", notifications: "Benachrichtigungen", calendar: "Kalender",
     games: "Multiplayer-Spiele", soundboard: "Soundboard" };
   const categories = [["exam", "Schulaufgabe"], ["test", "Test"], ["homework", "Hausaufgabe"], ["holiday", "Ferien"],
